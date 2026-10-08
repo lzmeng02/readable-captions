@@ -103,7 +103,7 @@ describe("Options live controls", () => {
             expect(visibleDisclosure).toContain(detail);
         }
         expect(disclosure.querySelector("details")?.open).toBe(false);
-        for (const detail of ["完整字幕", "视频标题", "视频 URL", "source", "aid/cid", "DeepSeek", "补充要求", "提交的关注点", "编辑关注点不会发起请求", "当前面板会话", "自动发起 AI 请求", "费用由你", "无需 API Key"]) {
+        for (const detail of ["完整字幕", "视频标题", "视频 URL 和视频标识不会发送", "DeepSeek", "补充要求", "提交的关注点", "编辑关注点不会发起请求", "当前面板会话", "自动发起 AI 请求", "费用由你", "无需 API Key"]) {
             expect(disclosure.textContent).toContain(detail);
         }
         expect(disclosure.querySelector("a")?.getAttribute("href")).toBe("privacy.html");
