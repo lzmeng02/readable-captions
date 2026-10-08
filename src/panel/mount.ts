@@ -699,6 +699,19 @@ export function mountPanel(
         applyPanelSettings,
         (error) => handlePanelSettingsUnavailable("error", error),
         () => handlePanelSettingsUnavailable("reconnecting"),
+        (wake) => {
+            const onVisible = (): void => {
+                if (document.visibilityState === "visible") wake();
+            };
+            document.addEventListener("visibilitychange", onVisible);
+            document.addEventListener("pointerdown", wake, true);
+            document.addEventListener("keydown", wake, true);
+            return () => {
+                document.removeEventListener("visibilitychange", onVisible);
+                document.removeEventListener("pointerdown", wake, true);
+                document.removeEventListener("keydown", wake, true);
+            };
+        },
     );
 
     renderPanel();

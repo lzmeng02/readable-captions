@@ -68,6 +68,38 @@ https://example.invalid/01:23
         expect(getTimestampSeconds(buttons[1], container)).toBe(296);
     });
 
+    it("never renders a navigable link from generated text", () => {
+        const container = renderMarkdown("[领取](https://example.invalid/a) [站内](/account) [x](//example.invalid) <https://example.invalid/b> https://example.invalid/c");
+
+        expect(container.querySelector("[href]")).toBeNull();
+        expect(container.textContent).toContain("领取");
+    });
+
+    it("keeps timestamp lines that look like link reference definitions", () => {
+        const container = renderMarkdown("- [01:23]: 开场介绍\n- [02:34]: 第二部分\n\n后面再提 [01:23] 一次。");
+        const buttons = [...container.querySelectorAll("button.timestamp-link")];
+
+        expect(buttons.map((button) => button.textContent)).toEqual(["01:23", "02:34", "01:23"]);
+        expect(container.textContent).toContain("开场介绍");
+        expect(container.textContent).toContain("第二部分");
+        expect(container.querySelector("a")).toBeNull();
+    });
+
+    it("makes both ends of a bracketed range seekable", () => {
+        const container = renderMarkdown("[12:30]-[15:45] 部署");
+
+        expect([...container.querySelectorAll("button")].map((button) => button.dataset.seconds)).toEqual(["750", "945"]);
+    });
+
+    it("unwraps an answer fenced as Markdown, including while it is still streaming", () => {
+        for (const text of ["```markdown\n## TL;DR\n\n结论 [01:23]\n```", "```markdown\n## TL;DR\n\n结论 [01:23]"]) {
+            const container = renderMarkdown(text);
+            expect(container.querySelector("h2")?.textContent).toBe("TL;DR");
+            expect(container.querySelector("pre")).toBeNull();
+            expect(container.querySelector("button.timestamp-link")).not.toBeNull();
+        }
+    });
+
     it("rejects controls from another container and malformed seek values", () => {
         const first = renderMarkdown("[01:23]");
         const second = renderMarkdown("[02:34]");
@@ -120,7 +152,8 @@ https://example.invalid/01:23
         expect(container.querySelector("h1")?.textContent).toBe("Heading");
         expect(container.querySelector("blockquote strong")?.textContent).toBe("Safe");
         expect(container.querySelector("blockquote em")?.textContent).toBe("Markdown");
-        expect(container.querySelector('a[href="https://example.invalid/reference"]')).not.toBeNull();
+        expect(container.textContent).toContain("Reference");
+        expect(container.querySelector("[href]")).toBeNull();
         expect(getTimestampSeconds(container.querySelector("button"), container)).toBe(83);
     });
 });

@@ -1274,13 +1274,6 @@ export const panelStyles = css`
         font-size: 12px;
     }
 
-    .markdown-body a,
-    .markdown-body a:visited {
-        color: var(--rc-accent-strong);
-        text-decoration: underline;
-        text-underline-offset: 3px;
-    }
-
     .markdown-body pre {
         overflow-x: auto;
         padding: 12px;

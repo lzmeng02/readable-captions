@@ -82,7 +82,8 @@ describe("generated Markdown trust boundary", () => {
                 expect(preview.textContent).toContain("Readable text");
                 expect(preview.querySelector("img, picture, source, audio, video, svg, iframe, object, embed, link, style")).toBeNull();
                 expect(preview.querySelector("[src], [srcset], [style], [poster], [data], [ping]")).toBeNull();
-                expect(preview.querySelector("a")?.getAttribute("href")).toBe("https://example.invalid/reference");
+                expect(preview.textContent).toContain("Reference");
+                expect(preview.querySelector("[href]")).toBeNull();
             }
         },
     );
@@ -102,7 +103,7 @@ describe("generated Markdown trust boundary", () => {
         }
     });
 
-    it("preserves ordinary Markdown, manually followed links and timestamp seeking", () => {
+    it("preserves ordinary Markdown, keeps link text without a target, and seeks timestamps", () => {
         const video = document.createElement("video");
         document.body.append(video);
         const play = vi.spyOn(video, "play").mockResolvedValue(undefined);
@@ -133,8 +134,8 @@ const value = "<safe>";
         expect(preview.querySelector("blockquote")?.textContent).toContain("Supporting evidence");
         expect(preview.querySelectorAll("table td")).toHaveLength(2);
         expect(preview.querySelector("pre code")?.textContent).toContain('const value = "<safe>";');
-        expect(preview.querySelector("a")?.getAttribute("href")).toBe("https://example.invalid/reference");
-        expect(preview.querySelector("a")?.getAttribute("title")).toBe("Source");
+        expect(preview.querySelector("a")?.textContent).toBe("Reference");
+        expect(preview.querySelector("[href], [title]")).toBeNull();
 
         preview.querySelector<HTMLElement>("strong")!.click();
         expect(video.currentTime).toBe(0);

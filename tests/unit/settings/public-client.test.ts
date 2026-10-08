@@ -400,3 +400,78 @@ describe("watchPublicSettings", () => {
         stop();
     });
 });
+
+describe("watchPublicSettings with a wake source", () => {
+    function setup() {
+        vi.useFakeTimers();
+        const ports = [createFakeRuntimePort(PUBLIC_SETTINGS_PORT), createFakeRuntimePort(PUBLIC_SETTINGS_PORT)];
+        const connect = vi.fn()
+            .mockReturnValueOnce(ports[0]!.port)
+            .mockReturnValueOnce(ports[1]!.port);
+        vi.stubGlobal("chrome", { runtime: { connect } });
+        const onSettings = vi.fn();
+        const onError = vi.fn();
+        const onReconnecting = vi.fn();
+        let wake: () => void = () => undefined;
+        const unsubscribeWake = vi.fn();
+        const stop = watchPublicSettings(onSettings, onError, onReconnecting, (listener) => {
+            wake = listener;
+            return unsubscribeWake;
+        });
+        return { ports, connect, onSettings, onError, onReconnecting, wake: () => wake(), unsubscribeWake, stop };
+    }
+
+    it("stays ready and does not wake the worker when an idle port drops", async () => {
+        const t = setup();
+        t.ports[0]!.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        t.ports[0]!.emitDisconnect();
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(t.connect).toHaveBeenCalledOnce();
+        expect(t.onReconnecting).not.toHaveBeenCalled();
+        expect(t.onError).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+        t.stop();
+    });
+
+    it("reconnects once on the next wake signal and publishes the fresh snapshot", () => {
+        const t = setup();
+        t.ports[0]!.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        t.wake();
+        expect(t.connect).toHaveBeenCalledOnce();
+
+        t.ports[0]!.emitDisconnect();
+        t.wake();
+        t.wake();
+        expect(t.connect).toHaveBeenCalledTimes(2);
+
+        const fresh = { ...DEFAULT_PUBLIC_SETTINGS, generationEnabled: true };
+        t.ports[1]!.emitMessage({ type: "settings", settings: fresh });
+        expect(t.onSettings).toHaveBeenLastCalledWith(fresh);
+        expect(t.onReconnecting).not.toHaveBeenCalled();
+        expect(t.onError).not.toHaveBeenCalled();
+        t.stop();
+    });
+
+    it("still fails closed when the port drops before delivering settings", () => {
+        const t = setup();
+        t.ports[0]!.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        t.ports[0]!.emitDisconnect();
+        t.wake();
+        t.ports[1]!.emitDisconnect();
+
+        expect(t.onReconnecting).toHaveBeenCalledOnce();
+        t.stop();
+    });
+
+    it("unsubscribes the wake source and ignores later signals after stop", () => {
+        const t = setup();
+        t.ports[0]!.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        t.ports[0]!.emitDisconnect();
+        t.stop();
+        t.wake();
+
+        expect(t.unsubscribeWake).toHaveBeenCalledOnce();
+        expect(t.connect).toHaveBeenCalledOnce();
+    });
+});

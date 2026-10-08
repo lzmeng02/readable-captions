@@ -39,10 +39,14 @@ const RECONNECT_BASE_DELAY_MS = 100;
 const RECONNECT_MAX_DELAY_MS = 5000;
 const RECONNECT_GRACE_MS = 1500;
 
+/** Subscribes to "the user is back" signals; returns an unsubscribe function. */
+export type PublicSettingsWakeSource = (wake: () => void) => () => void;
+
 export function watchPublicSettings(
     onSettings: (settings: PublicExtensionSettings) => void,
     onError: (error: Error) => void,
     onReconnecting?: () => void,
+    subscribeWake?: PublicSettingsWakeSource,
 ): () => void {
     let activePort: RuntimePort | null = null;
     let connectionGeneration = 0;
@@ -53,6 +57,11 @@ export function watchPublicSettings(
     let reconnectingReported = false;
     let outageReported = false;
     let stopped = false;
+    // A healthy port that drops after delivering settings is the MV3 worker going idle.
+    // With a wake source we keep the last snapshot and reconnect on the next user signal
+    // instead of waking the worker in a loop.
+    let dormant = false;
+    let unsubscribeWake: (() => void) | null = null;
 
     const clearOutageTimer = (): void => {
         if (outageTimer !== null) {
@@ -139,6 +148,7 @@ export function watchPublicSettings(
         }
 
         activePort = port;
+        let deliveredSettings = false;
         const isActiveConnection = (): boolean => !stopped
             && generation === connectionGeneration
             && activePort === port;
@@ -150,6 +160,7 @@ export function watchPublicSettings(
 
             if (message.type === "settings") {
                 clearOutageTimer();
+                deliveredSettings = true;
                 hasReceivedSettings = true;
                 reconnectingReported = false;
                 outageReported = false;
@@ -166,11 +177,22 @@ export function watchPublicSettings(
             }
 
             activePort = null;
+            if (subscribeWake && deliveredSettings && !reconnectingReported && !outageReported) {
+                dormant = true;
+                return;
+            }
             scheduleReconnect(new Error("Public settings port disconnected; attempting to reconnect."));
         });
     };
 
     connect();
+    unsubscribeWake = subscribeWake?.(() => {
+        if (stopped || !dormant) {
+            return;
+        }
+        dormant = false;
+        connect();
+    }) ?? null;
 
     return () => {
         if (stopped) {
@@ -178,6 +200,9 @@ export function watchPublicSettings(
         }
 
         stopped = true;
+        dormant = false;
+        unsubscribeWake?.();
+        unsubscribeWake = null;
         connectionGeneration += 1;
         clearOutageTimer();
         if (reconnectTimer !== null) {

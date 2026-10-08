@@ -1,4 +1,4 @@
-import { marked } from "marked";
+import { Marked } from "marked";
 import DOMPurify from "dompurify";
 
 const MARKDOWN_SANITIZE_OPTIONS = {
@@ -7,16 +7,37 @@ const MARKDOWN_SANITIZE_OPTIONS = {
         "blockquote", "ul", "ol", "li", "pre", "code", "hr", "a",
         "table", "thead", "tbody", "tfoot", "tr", "th", "td",
     ],
-    ALLOWED_ATTR: ["href", "title", "start", "colspan", "rowspan", "align"],
+    // No href: generated text never becomes a navigable link, so caption content cannot steer the tab.
+    ALLOWED_ATTR: ["start", "colspan", "rowspan", "align"],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
 };
+
+// Reference definitions would swallow lines such as "[01:23]: intro" and turn later
+// "[01:23]" mentions into links, so they are not part of the supported syntax.
+const markdown = new Marked({
+    tokenizer: {
+        def() {
+            return undefined;
+        },
+    },
+});
+
+// Models sometimes wrap the whole answer in a Markdown fence despite instructions.
+function stripOuterMarkdownFence(text: string): string {
+    const opened = text.match(/^\s*```(?:markdown|md)[^\S\n]*\n/i);
+    if (!opened) return text;
+    return text.slice(opened[0].length).replace(/\n```\s*$/, "");
+}
 
 function isStandaloneTimestamp(text: string, index: number, value: string): boolean {
     const before = text[index - 1] ?? "";
     const after = text[index + value.length] ?? "";
     // Do not turn a component of a URL, longer number, or hh:mm:ss into a seek action.
-    const connectedCharacter = /[\p{N}_:/\\?=#%+@\[\]-]/u;
+    // Brackets delimit the value themselves, so a range hyphen or a trailing colon may touch them.
+    const connectedCharacter = value.startsWith("[")
+        ? /[\p{N}_/\\?=#%+@\[\]]/u
+        : /[\p{N}_:/\\?=#%+@\[\]-]/u;
     if (connectedCharacter.test(before) || connectedCharacter.test(after)) {
         return false;
     }
@@ -28,7 +49,7 @@ function isStandaloneTimestamp(text: string, index: number, value: string): bool
 }
 
 export function renderSafeMarkdown(text: string, language: "zh" | "en"): string {
-    const rawHtml = marked.parse(text) as string;
+    const rawHtml = markdown.parse(stripOuterMarkdownFence(text)) as string;
     // Model-provided buttons, classes and data attributes are removed before decoration.
     const fragment = DOMPurify.sanitize(rawHtml, {
         ...MARKDOWN_SANITIZE_OPTIONS,
