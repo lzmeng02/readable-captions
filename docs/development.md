@@ -118,7 +118,7 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 | 点击/选择正文误跳转、时间戳伪造或外部资源请求 | `markdown.ts` 两次净化、文本节点装饰和按钮归属/秒数校验；`panel-view.ts` 只响应时间戳按钮 | `tests/dom/panel/markdown-timestamps.test.ts`、`tests/dom/panel/panel-markdown-safety.test.ts` |
 | Options reset 后显示值与 save 不同 | Lit `.value`/`.checked` property binding | `tests/dom/options/options-live-controls.test.ts` |
 | Chrome Autofill/恢复把一个 provider 的 key/model 带到另一个 provider，或 authoritative reset 后仍显示旧值 | provider-keyed credential/model DOM、API key 的非 password-manager attributes、三个 `live()` binding、reveal reset transitions | `tests/dom/options/options-provider-profiles.test.ts`、`tests/dom/options/options-live-controls.test.ts` |
-| MV3 settings port 断开后 Panel 闪成“打开设置”、仍可生成、一直 error 或重复使用 defaults | public client `onReconnecting`、1500 ms 错误等待与立即 fail-closed、connection generation/active-port identity、100–5000 ms reconnect backoff、valid-snapshot recovery | `tests/unit/settings/public-client.test.ts`、`tests/dom/panel/mount-settings-readiness.test.ts` |
+| MV3 settings port 断开后 Panel 按钮周期性变灰、后台被反复唤醒、闪成“打开设置”、一直 error 或重复使用 defaults | 空闲断开应进入休眠并等待 wake source；其余 outage 才走 `onReconnecting`、1500 ms 错误等待、connection generation/active-port identity、100–5000 ms reconnect backoff、valid-snapshot recovery | `tests/unit/settings/public-client.test.ts`、`tests/dom/panel/mount-settings-readiness.test.ts` |
 | 点击 Panel A 的 More 区域后 Panel B 仍打开、页面同名 class 阻止关闭，或 menu action 影响其他 Panel | outside pointer 必须按每个 mount 自己的 wrapper 节点 identity 判断；menu action 的 explicit close 只修改 originating panel | `tests/dom/panel/mount.test.ts` |
 | 折叠一个 Panel 后，新视频或另一个 Panel 也被折叠 | `mountPanel()` 的 per-instance `isCollapsed`、reset 与 dispose/remount 边界 | `tests/dom/panel/mount.test.ts` |
 | 折叠后 More 菜单不可见 | `.panel.menu-open` overflow escape；不要把 jsdom DOM 断言冒充真实布局 | `tests/dom/panel/mount.test.ts`；真实 Chrome/Bilibili 仍非门禁 |
@@ -144,7 +144,7 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 
 | Area | Action | Expected |
 |---|---|---|
-| Subtitle URLs | Open BV, av, query-id, and watchlater videos | Correct recognition and captions |
+| Subtitle URLs | Open BV, av, query-id, and watchlater videos; switch caption language once | Correct recognition and captions with only the OpenAI/DeepSeek host permissions granted |
 | Multipart | Open one video at `p=1` and `p=2` | Each part shows its own cid/transcript |
 | Errors | Simulate offline/API business error | Terminal error, never permanent loading |
 | SPA | Video → unsupported → video | One panel; old work/listeners disposed |
@@ -155,13 +155,13 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 | Options persistence | 同时配置两边 profile，保存并重开 Options | OpenAI 与 DeepSeek profile 都保持 canonical 值 |
 | Options lifecycle | 注入 load failure/Retry；用两个 Options tab 测 clean/dirty update 和 X/no-ack → Z → X | 失败态不能保存 defaults；Retry 恢复；clean 自动更新，dirty 显式 conflict；未来同值 external write 不被旧 acknowledgement 吞掉 |
 | Panel settings | 延迟/破坏 public-settings 首次读取 | pending/error 明示；生成 tab、Note、copy/download fail closed，原文/设置仍可用 |
-| MV3 reconnect | 在 ready 后让后台空闲休眠/断开 public-settings port；分别在 1500 ms 内恢复、超过 1500 ms 或返回明确 read error | 立即 fail closed；短暂重连保留正文、不闪错误占位；超时/明确 read error 才显示错误；backoff 重连，只在 valid snapshot 后恢复 ready，旧 port/defaults 不生效 |
+| MV3 reconnect | 在 ready 后让后台空闲休眠（service worker 检查器显示已停止），闲置两分钟后再点击 Panel；另行制造 wake 后连接失败、超过 1500 ms 或明确 read error | 闲置期间按钮不变灰、后台不被反复唤醒；点击立即生效并触发一次重连；设置页的修改在下一次 wake 后生效；只有真实 outage 才进入 reconnecting，超时/明确 read error 才显示错误，旧 port/defaults 不生效 |
 | Reconnect cache | 完成总结/阅读稿/Note 后断连再恢复相同配置；编辑关注点期间重连；再中断进行中请求 | 短暂重连保留正文 DOM/滚动位置、输入焦点/草稿及打开的 Note，没有第二次 provider 请求；中断的 partial 被丢弃并需手动重试；恢复时配置改变或关闭生成仍使旧结果失效 |
 | Privacy/defaults | 新安装打开 Options，阅读披露和包内隐私政策，主动启用并保存；再检查升级迁移 | 新安装 AI 关闭、原文可用；保存明确选择；已有明确开关保留 |
-| Markdown resources | 返回含外链图片、SVG、媒体和脚本的生成 Markdown | 无自动外部资源请求，正常文本、表格、代码及时间戳仍可用 |
+| Markdown resources | 返回含外链图片、SVG、媒体、脚本和链接的生成 Markdown | 无自动外部资源请求；链接只剩文字、不可点击；正常文本、表格、代码及时间戳仍可用 |
 | Release assets | 加载发布 ZIP 解压目录并打开 Options 中的隐私链接 | 图标完整，privacy.html 可离线阅读，ZIP 根目录入口可加载 |
 | Generation disabled | 关闭生成后从 Panel/port 尝试 start | 无 keepalive、无外部 provider request，返回 disabled error |
-| Providers | 分别用获授权的 OpenAI 与 DeepSeek 凭据生成 | 每边只用自己的 profile/endpoint，payload 兼容并完成 streaming |
+| Providers | 分别用获授权的 OpenAI 与 DeepSeek 凭据生成；再分别用错误 Key、错误模型名和 60 分钟以上视频的阅读稿各试一次 | 每边只用自己的 profile/endpoint，payload 兼容并完成 streaming；错误 Key、错误模型和输出截断各显示不同的本地化提示 |
 | Streaming | Cancel/retry a long generation | No partial success; worker stays active |
 | Summary defaults | 首次进入总结；对比短/长视频的生成内容并点击时间戳 | 默认总结整个视频，以 TL;DR 开头给出核心结论，其后自然组织要点和依据，不强制其余标题或条目数量；时间戳可回看，未补字幕外事实 |
 | Reading content | 用获授权的 provider 对同一课程/教程分别生成总结与阅读稿，并加入字幕依赖画面或图表的视频；检查中英文面板与 Options | 显示“阅读稿 / Reading”；连贯保留论证、步骤、重要例子和条件，按主题分段并有可回看的章节时间戳；去掉口头重复，不只是加长总结；画面信息不足时明确说明且不编造；无额外关注点输入，旧 `intensive` 配置继续生效 |

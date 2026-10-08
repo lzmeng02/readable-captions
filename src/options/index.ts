@@ -1040,7 +1040,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                 <p>启用并保存后生效。若默认标签页为总结或阅读稿，打开支持且有字幕的视频会自动发起 AI 请求。</p>
                 <details>
                     <summary>数据使用与隐私说明</summary>
-                    <p>总结、阅读稿和 Markdown Note 发送的视频信息包括视频标题、视频 URL、字幕来源（source）及可用的视频 / 分 P 标识（aid/cid）。按关注点总结还会发送你在面板中提交的关注点。</p>
+                    <p>总结、阅读稿和 Markdown Note 发送的视频信息只有视频标题；视频 URL 和视频标识不会发送。按关注点总结还会发送你在面板中提交的关注点。</p>
                     <p>编辑关注点不会发起请求；点击总结按钮后才提交。关注点仅保留在当前面板会话，切换视频或成功切换字幕语言后清空。</p>
                     <p>API Key 保存在浏览器本地，仅发送给所选服务商的 API 用于认证。</p>
                     <p>查看、复制和下载原文字幕无需 API Key，也不会向 AI 服务商发送字幕。<a href="privacy.html" target="_blank" rel="noopener noreferrer">隐私政策</a></p>

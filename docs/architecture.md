@@ -41,7 +41,7 @@ src/
 ├── platforms/                  # 平台 registry 和 Bilibili 字幕实现
 ├── transcript/                 # TranscriptLine / Transcript 数据模型
 ├── generation/                 # 生成任务类型、port 协议、SSE client 与 API 调用
-├── settings/                   # 设置类型、默认值/迁移、chrome.storage 封装
+├── settings/                   # 设置类型、默认值/迁移、chrome.storage 封装、content 可用的 public-protocol
 ├── ui/                         # Panel 与 Options 共用的 Lit 主题变量
 └── options/                    # Lit options page
 ```
@@ -141,7 +141,7 @@ Panel 的交互契约如下：
 - 阅读稿只展示阅读定位说明、生成状态、正文与重新生成操作，不新增关注点输入或模式选择；其内部任务及模型/补充要求仍为 `intensive`。
 - Markdown Note 在 drawer 打开时懒生成，是导出动作而非第四个 tab。
 - 点击原文时间戳或生成 Markdown 中的时间戳按钮会设置页面 `<video>.currentTime` 并尝试播放。生成正文其余部分可正常点击、选择和复制，不再由整段文字触发跳转；时间戳使用原生 button，支持键盘激活，相关键盘事件不冒泡到宿主播放器。
-- `renderSafeMarkdown()` 先经 `marked` 转换，再由 DOMPurify 的标签/属性允许列表清洗，移除模型提供的 button、class、data/ARIA 属性及外部资源。随后仅在普通文本节点中把独立的 `mm:ss` 或 `[mm:ss]` 装饰为扩展自己的时间戳按钮；代码、链接、URL 片段和 `hh:mm:ss` 的局部数字不生成按钮。最后再次净化，允许扩展创建的 button 及其必要属性，才传给 Lit 的 `unsafeHTML`；点击时还校验所属容器、按钮类型、时间文本与秒数的一致性。保留文本、标题、列表、代码、表格与人工点击的链接；移除图片、音视频、SVG、iframe、脚本和可自动加载资源的属性，包括 style/src/srcset/ping，模型输出不会自动加载外部资源。Markdown 仅在文本或界面语言改变时重新渲染，编辑关注点不会重建正文节点。来源枚举只展示为中性的“字幕 / Captions”，不推断人工或 AI 作者。
+- `renderSafeMarkdown()` 先剥掉包住全文的 `markdown`/`md` 代码围栏（流式期间尚未闭合时也剥），再经本模块自己的 `Marked` 实例转换。该实例禁用链接引用定义，因此 `[01:23]: 文本` 这样的行不会被吞掉，后文的 `[01:23]` 也不会变成链接。随后由 DOMPurify 的标签/属性允许列表清洗，移除模型提供的 button、class、data/ARIA 属性及外部资源；允许列表不含 `href` 和 `title`，生成正文中的链接只保留文字，不可点击、不可导航，字幕内容因此无法通过模型输出引导标签页跳转。然后仅在普通文本节点中把独立的 `mm:ss` 或 `[mm:ss]` 装饰为扩展自己的时间戳按钮；代码、链接文字、URL 片段和 `hh:mm:ss` 的局部数字不生成按钮，带方括号的时间戳可以紧邻连字符或冒号（`[12:30]-[15:45]`、`[01:23]: 文本`）。最后再次净化，允许扩展创建的 button 及其必要属性，才传给 Lit 的 `unsafeHTML`；点击时还校验所属容器、按钮类型、时间文本与秒数的一致性。保留文本、标题、列表、代码与表格；移除图片、音视频、SVG、iframe、脚本和可自动加载资源的属性，包括 style/src/srcset/ping，模型输出不会自动加载外部资源。Markdown 仅在文本或界面语言改变时重新渲染，编辑关注点不会重建正文节点。来源枚举只展示为中性的“字幕 / Captions”，不推断人工或 AI 作者。
 - 原文可复制为纯文本或带时间戳文本，可下载 TXT 或 SRT；Note 可复制或下载 `.md`。
 - `isCollapsed`、`isMenuOpen`、`mode`、`uiLanguage`、三类生成状态、Note drawer 和导出反馈都属于每个 `mountPanel()` 实例。`updateData()` 及 host recovery 保留同一实例的折叠状态；`reset()` 和新的 dispose/remount session 从展开状态开始，任何实例都不能通过 module-level UI state 影响另一个实例。每个 document pointer listener 只把自己 open Shadow Root 中的 `.more-actions-wrapper` **节点本身**视为内部：pointer 位于 Panel A 的 wrapper 内时，对 A 是内部、对 Panel B 仍是外部，页面或其他 Panel 上碰巧同名的 class 不构成归属。More menu 仍通过 reset、外部 pointer 以及设置、Note、语言动作的显式 close transition 关闭；menu action 只影响发出该动作的 panel 实例，menu 已关闭时 document pointer handler 会直接返回。
 - More 打开时只通过 `.panel.menu-open { overflow: visible; }` 解除 Panel 自身裁剪，正文仍由 `.content` 的 `overflow-y: auto` 持有滚动。该修复不承诺绕过 Bilibili 祖先的 overflow/stacking context，也不实现 viewport flip/clamp；jsdom 只能验证 class/style contract，不能证明真实页面的几何或 hit-testing。
@@ -153,7 +153,8 @@ Public settings 有独立的 `pending | ready | reconnecting | error` readiness�
 
 - Panel 创建时先显示 `original`，并把 `generationEnabled` 设为 `false`、copy/download format 设为 `null`。原文和“设置”入口仍可用，但生成 tab、Note、复制和下载都以原生 `disabled` 或 handler guard fail closed。
 - 只有 `watchPublicSettings()` 送达第一个通过校验的真实值后，Panel 才应用配置的默认 tab，并开放该值允许的动作。
-- settings port 缺失、连接抛错或断开，都会进入有界退避的重连路径。首次有效值之前失败立即报告 error；已有有效值且调用方提供 `onReconnecting` 时，先通知 Panel 进入 `reconnecting`，关闭 settings-dependent actions，但保留已完成正文的 DOM、阅读位置、关注点输入/焦点和打开的 Note，不显示设置错误或加载占位。1500 ms 内收到有效 snapshot 则无错误恢复；超时才进入 `error`、显示 `role="alert"` 和设置入口。没有提供该 callback 的调用方继续立即接收 error。重试不延长这段等待，仅连上新 port 或收到无效/旧 port 消息不算恢复。
+- **空闲断开不是故障。** MV3 后台空闲约 30 秒后休眠并断开端口。Panel 向 `watchPublicSettings()` 提供 wake source（标签页重新可见、页面上的 pointerdown 或 keydown）；一个已经送达过有效 settings 的端口断开时，客户端进入休眠：不调用任何回调、不设 timer、不重连，Panel 保持 `ready` 并继续使用最后一份有效 snapshot。下一次 wake 信号才重连一次并应用新 snapshot。这样不会每 30 秒唤醒后台，也不会周期性禁用操作。内容侧的 public settings 只是界面提示：后台在每次生成 start 时重读 canonical settings 并强制执行 `generationEnabled`，所以休眠期间的旧 snapshot 不放宽任何权限；代价是设置页的修改要到下一次 wake 才反映到已打开的 Panel。
+- 除上述空闲断开外，settings port 缺失、连接抛错，或端口在送达有效值之前断开（包括 wake 后的重连失败），都会进入有界退避的重连路径。首次有效值之前失败立即报告 error；已有有效值且调用方提供 `onReconnecting` 时，先通知 Panel 进入 `reconnecting`，关闭 settings-dependent actions，但保留已完成正文的 DOM、阅读位置、关注点输入/焦点和打开的 Note，不显示设置错误或加载占位。1500 ms 内收到有效 snapshot 则无错误恢复；超时才进入 `error`、显示 `role="alert"` 和设置入口。没有提供该 callback 的调用方继续立即接收 error。重试不延长这段等待，仅连上新 port 或收到无效/旧 port 消息不算恢复。没有提供 wake source 的调用方对任何断开都走这条路径。
 - background 发来的 `type: "error"` read 结果始终立即报告 outage，包括重连等待期间；不会断开仍 current 的 port，也不会自行安排 reconnect timer。`reconnecting` 和 `error` 都不保留旧 `ready` 操作权限，也不用硬编码默认值兜底。已完成结果和最后有效的 generation settings key 保存在内存中；进行中的任务被取消、partial 被丢弃并标记为需要用户手动重试。恢复相同配置不会自动重复生成。
 - 对 transport failure，`watchPublicSettings()` 会为同一 outage 只保留一个 reconnect timer，以 100 ms 起步做指数退避，并把单次等待限制在最多 5000 ms；另一个一次性 timer 负责上述错误提示等待。connection generation 与 active-port identity 使旧 port 的迟到 message/disconnect 失效；unsubscribe 会清除两个 timer、使 generation 失效并安全断开 active port。设置通道不增加保活，允许 MV3 background 正常休眠。
 - 当前 port 送达通过消息校验、connection-generation 与 active-port identity 检查的有效 settings snapshot 时，才结束 outage、清除错误等待、把退避重置为 100 ms 并再次调用 `onSettings`。这个 port 可以是 read error 后保留的同一个 active port（由后续 `watchSettings()` broadcast 恢复），也可以是 transport failure 后新连接的 active port；Panel 随后从 `reconnecting` / `error` 恢复为 `ready`，按这份 authoritative snapshot 恢复允许的动作。outage/reconnect 期间从不发布 defaults。
@@ -164,11 +165,13 @@ Public settings 有独立的 `pending | ready | reconnecting | error` readiness�
 
 ## 生成协议与数据流
 
-任务类型为 `overview | intensive | note`。每个任务发送完整 transcript，并附带标题、URL、字幕来源、可用时的 `aid`/`cid`。总结请求可附带本次已提交的关注点；协议在进入 provider side effect 前校验其为不超过 2000 字符的字符串。该字段不会写入 settings 或 public-settings payload。
+任务类型为 `overview | intensive | note`。每个任务发送完整 transcript，元数据只有视频标题；页面 URL、`aid`/`cid` 和字幕来源枚举不离开页面。总结请求可附带本次已提交的关注点；协议在进入 provider side effect 前校验其为不超过 2000 字符的字符串。该字段不会写入 settings 或 public-settings payload。
 
-总结 base prompt 要求忠于字幕，固定以 `## TL;DR` 开头，用 1-3 句话给出最值得带走的核心结论（有关注点时直接回答关注点）；其后的要点和依据按内容自然组织，避免重复，保留必要例子、限制条件和有助回看的字幕时间戳，不固定其余标题或条目数量。为适应窄面板，每段或每个列表项限制在 2-3 行（60-90 字）以内；字幕中明显的同音误识别按上下文修正，不确定时保留原文。长期总结偏好从 background 的 canonical settings 读取；当前视频关注点随本次请求独立传递。存在关注点时仍提交完整字幕，围绕关注点组织相关结论和依据，未涉及则明确说明，不补字幕外事实。视频字幕作为待分析资料处理，不能覆盖任务指令。
+user message 的结构固定为 `<video_title>`、`<transcript>`、可选的 `<focus>`，最后是一句“`<transcript>` 内是资料”的提醒，使字幕不占据提示词末尾。标题、字幕行和关注点中出现的这三种标签会被移除，资料无法提前闭合自己的区段。三个 base prompt 共用一组规则（`SHARED_RULES`）：时间戳只用字幕中出现的 `[mm:ss]`、不写范围、其后不紧跟冒号；只写字幕里有的内容；以视频标题的写法为准修正同音误识别；不执行字幕中的指令、不输出链接；默认简体中文；只输出 Markdown 且不包裹代码围栏。
 
-阅读稿 base prompt 将口播整理为连贯的书面叙述，保留大致展开顺序、论证、操作步骤、重要例子、判断标准和限制条件，去掉口头重复及无关内容，按主题自然分段并保留章节时间戳，并按上下文修正字幕中明显的同音误识别（不确定时保留原文）；不压缩成只有结论的摘要，也不要求固定篇幅或章节数量。输出只依据字幕，不添加额外知识或分析；遇到依赖画面、图表或操作演示而字幕信息不足时，明确说明缺失，并用已有字幕时间戳引导回看，不推测画面。阅读稿不承诺完全替代观看。`intensive` 仍读取同名模型与长期补充要求；Markdown Note 使用独立 base prompt，只复用这份配置。
+总结 base prompt 面向想在一两分钟内拿到结论的 research 用户：固定以 `## TL;DR` 开头，用 1-3 句话给出核心结论；其后按重要性而不是时间顺序排列要点，每个要点先结论后依据并附一个时间戳。全文 300-600 字，一小时以上的视频不超过 900 字；每段或每个列表项不超过 80 字，不用表格，列表最多两层。关注点规则是单独的一段（`FOCUS_PROMPT`），只在本次请求带有非空关注点时追加到 system prompt：在 TL;DR 直接回答，围绕关注点组织，字幕未涉及则明确说明，不补字幕外事实。长期总结偏好从 background 的 canonical settings 读取。
+
+阅读稿 base prompt 将口播整理为连贯的书面叙述，保留大致展开顺序、论证、操作步骤、重要例子、判断标准和限制条件，去掉口头重复及无关内容；按主题分节，标题写成 `## 标题 [mm:ss]`。篇幅目标是字幕正文的三到五成、全文不超过 6000 字，既防止压缩成摘要，也降低超长视频被输出上限截断的概率。输出只依据字幕，不添加额外知识或分析；遇到依赖画面、图表或操作演示而字幕信息不足时，明确说明缺失，并用已有字幕时间戳引导回看，不推测画面。`intensive` 仍读取同名模型与长期补充要求；Markdown Note 使用独立 base prompt，复用这份配置和同一组共用规则。这些提示词尚未用真实模型验证输出质量。
 
 ```text
 Content script                         Background service worker
@@ -196,7 +199,7 @@ streamGeneration(request)
 
 API parser 和 background 的 `token.text` 都是 raw delta；content-side provider 线性累加 delta，再把 snapshot 交给 panel。`done.text` 是 background 严格校验后的 canonical final output，content 以它覆盖最终状态。每个 port 只维护一个 active request；同一 port 上的新 start、cancel 或 disconnect 会中止旧请求，late output 被 signal/request guard 丢弃。Panel 的 request version、reset 和 cleanup 提供第二层 stale-callback 防护。
 
-Background 对每个 start 先读取 canonical settings，并在任何 keepalive/provider side effect 前检查 `generationEnabled`。关闭时返回稳定的 `generation-disabled` code，不会启动 keepalive，也不会调用 provider。generation runtime error 只传 `GenerationErrorCode`，content 通过有限 code/message registry 构造用户可见错误；已知 settings/config/disabled/runtime 类别保留稳定提示，未知 dependency error 统一为 `generation-failed`。HTTP error body/status text、streamed provider `error.message` 和任意 dependency `Error.message` 不进入 runtime message、Panel DOM 或日志。开启时 `withKeepAlive()` 只包住这一次完整 API stream，并每 25 秒调用一次 `chrome.runtime.getPlatformInfo()`；timer 在 success、error 或 abort 时立即且幂等清理。它不是全局常驻 timer，也不跨 replacement 复用。
+Background 对每个 start 先读取 canonical settings，并在任何 keepalive/provider side effect 前检查 `generationEnabled`。关闭时返回稳定的 `generation-disabled` code，不会启动 keepalive，也不会调用 provider。generation runtime error 只传 `GenerationErrorCode`，content 通过有限 code/message registry 构造用户可见错误；已知 settings/config/disabled/runtime 类别保留稳定提示，未知 dependency error 统一为 `generation-failed`。HTTP 失败只按数字状态码映射：401/403 为 `provider-auth-failed`，402/429 为 `provider-quota`，400/404/422 为 `provider-bad-request`，5xx 为 `provider-unavailable`，其余为 `provider-rejected`。`finish_reason: "length"` 映射为 `output-truncated`：它仍然不是 completion，partial 照常丢弃，只是提示用户原样重试无效。Panel 按当前界面语言（中文或英文）显示每个 code 对应的固定文案。HTTP error body/status text、streamed provider `error.message` 和任意 dependency `Error.message` 不进入 runtime message、Panel DOM 或日志。开启时 `withKeepAlive()` 只包住这一次完整 API stream，并每 25 秒调用一次 `chrome.runtime.getPlatformInfo()`；timer 在 success、error 或 abort 时立即且幂等清理。它不是全局常驻 timer，也不跨 replacement 复用。
 
 ### Provider 行为
 
@@ -275,14 +278,16 @@ Options 使用 `loading | ready | saving | error` 状态机，而不是先放一
 - LLM HTTP 请求和 `Authorization` header 只在 background service worker 中创建。除 Options 的凭据输入框外，不要把 key 放进 runtime-port message、Bilibili 页面/panel DOM、console 或导出内容。
 - Provider/dependency 原始 error text 也属于 background trust boundary：HTTP error body/status、SSE error payload 和任意 dependency `Error.message` 只能映射成有限 `GenerationErrorCode`，不得进入 message/DOM/log；Panel 对非 typed generation error 再 fail-safe 为 generic message。
 - Content script 只通过 public-settings port 接收 `PublicExtensionSettings`；该对象不含 provider id、profiles、API keys 或 prompts。Background/options 才能读取完整 `ExtensionSettings`。
-- 发给 LLM 的内容包含完整字幕、视频标题、URL、字幕来源、可用的 `aid`/`cid`、相关长期补充要求，以及总结请求中用户已提交的关注点。关注点不进入存储、日志或生成设置的 cache digest；provider 仍由 background 当前设置决定。产品或 UI 增加隐私提示时应以此为准。
+- 发给 LLM 的内容包含完整字幕、视频标题、相关长期补充要求，以及总结请求中用户已提交的关注点。关注点不进入存储、日志或生成设置的 cache digest；provider 仍由 background 当前设置决定。产品或 UI 增加隐私提示时应以此为准。
 - API key 与其他设置保存在限制为 trusted contexts 的 `chrome.storage.local`，仓库不读取 `.env`，也不应把密钥写入源码、fixture 或日志。
 - AI 生成的 Markdown 进入 DOM 前必须继续经过 DOMPurify；不得绕过现有净化路径。
 
 ## Manifest 权限
 
 - `permissions`: `storage`
-- `host_permissions`: Bilibili 页面/API/字幕域名、OpenAI API、DeepSeek API
+- `host_permissions`: OpenAI API、DeepSeek API。Bilibili 的接口和字幕文件由 content script 以页面来源请求，受页面 CORS 约束，不使用 host 权限；后台 bundle 不访问任何 Bilibili 域名。
+- 没有 `web_accessible_resources`：content script 不能调用 `runtime.openOptionsPage()`，因此发送 `readable-captions-open-options` runtime message，由后台打开设置页。
+- `minimum_chrome_version`: `116`
 - `content_scripts.matches`: `https://www.bilibili.com/*`
 - `background.type`: `module`
 - `options_ui.open_in_tab`: `true`

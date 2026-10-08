@@ -39,7 +39,7 @@ Readable Captions（可读字幕）在 Bilibili 视频页提供三个视图：
 扩展本身免费。原文阅读、时间戳跳转和原文导出无需 API Key。AI 使用你自己的 OpenAI 或 DeepSeek 官方 API Key，可能产生由服务商向你收取的 API 费用；扩展不提供免费 AI 额度。新安装默认关闭 AI，可在设置页了解数据发送范围后开启。两个服务商的 Key 和模型分别保存。
 
 隐私与数据发送
-扩展没有开发者数据接收后台或分析埋点。设置和 Key 保存在当前 Chrome 的本地扩展存储中。启用 AI 后，生成会将当前所选字幕的完整文本及时间戳、视频标题、完整 URL、字幕来源、可用的 aid/cid，以及相关长期补充要求直接发送给你选择的服务商；按关注点总结还会发送本次提交的关注点。关注点只保留在当前面板会话，不写入设置；切换视频或成功切换字幕语言后清空。Key 只用于该服务商的 API 认证。服务商如何处理数据由其适用的条款和政策决定。
+扩展没有开发者数据接收后台或分析埋点。设置和 Key 保存在当前 Chrome 的本地扩展存储中。启用 AI 后，生成会将当前所选字幕的完整文本及时间戳、视频标题，以及相关长期补充要求直接发送给你选择的服务商；按关注点总结还会发送本次提交的关注点。关注点只保留在当前面板会话，不写入设置；切换视频或成功切换字幕语言后清空。Key 只用于该服务商的 API 认证。服务商如何处理数据由其适用的条款和政策决定。
 
 进入总结、阅读稿或 Markdown Note 时会按需生成；如果将 AI 视图设为默认，打开有字幕的视频时也可能生成，无需每次再次确认。你可以在设置页关闭 AI 并保存，停止后续生成请求。
 
@@ -70,13 +70,13 @@ Summary helps you find conclusions quickly; Reading helps you follow the process
 
 The More controls also offer Markdown Note export. Copy the generated note or save it as a .md file. AI text appears incrementally while it is generated.
 
-Use the optional “What would you like to focus on?” field for keywords or a question, up to 2000 characters. Editing does not request AI; click the button to submit. Leave it blank for a general summary. A new submission replaces the current summary. Results follow the content naturally without fixed headings or item counts, and state when the subtitles do not address your focus.
+Use the optional “What would you like to focus on?” field for keywords or a question, up to 2000 characters. Editing does not request AI; click the button to submit. Leave it blank for a general summary. A new submission replaces the current summary. Summaries open with a TL;DR of the core conclusion, then list key points by importance, and state when the subtitles do not address your focus.
 
 Free extension, optional paid API usage
 The extension itself is free. Original subtitles, timestamp navigation and original-text export require no API key. AI features require your own official OpenAI or DeepSeek API key and may incur charges from that provider. The extension does not include free AI credits. AI is off for a new installation; enable it in Options after reading the data disclosure. Each provider has its own saved key and models.
 
 Privacy and transmission
-There is no developer-operated data collection backend or analytics tracker. Keys and settings stay in the local extension storage of your Chrome profile. When AI is enabled, generation sends the complete selected transcript and timestamps, video title, full URL, subtitle source, available aid/cid, and applicable saved preferences directly to the selected provider. A focused summary also sends the focus you submit in the panel. Focus stays only in the current panel session, is not saved to settings, and is cleared when changing videos or successfully changing subtitle languages. The key is used only for API authentication. Provider handling is governed by its applicable terms and policies.
+There is no developer-operated data collection backend or analytics tracker. Keys and settings stay in the local extension storage of your Chrome profile. When AI is enabled, generation sends the complete selected transcript and timestamps, video title, and applicable saved preferences directly to the selected provider. A focused summary also sends the focus you submit in the panel. Focus stays only in the current panel session, is not saved to settings, and is cleared when changing videos or successfully changing subtitle languages. The key is used only for API authentication. Provider handling is governed by its applicable terms and policies.
 
 Opening Summary, Reading or Markdown Note can start a request. Selecting an AI view as your default can also start generation when you open a video with available subtitles. There is no separate confirmation before every request. Disable AI and save in Options to stop future generation requests.
 
@@ -99,16 +99,14 @@ Help users read and navigate existing Bilibili video subtitles, with optional AI
 
 ## 权限解释
 
-以下五条 host 与发布版本 manifest 对应。`*.hdslb.com` 已覆盖 `aisubtitle.hdslb.com`，无需重复申请。不要申请所有网站、Cookie API、浏览历史、后台标签页读取或下载管理权限来替代当前实现。
+以下两条 host 与发布版本 manifest 对应。Bilibili 的页面、接口和字幕文件由内容脚本以页面身份读取，依赖 `content_scripts.matches`，不需要 host 权限；改动后需在真实 Chrome 确认字幕加载和语言切换。不要申请所有网站、Cookie API、浏览历史、后台标签页读取或下载管理权限来替代当前实现。
 
 | 权限 / host | 可复制的英文说明 |
 |---|---|
 | `storage` | Save user-selected options and separate OpenAI/DeepSeek API keys and models in chrome.storage.local. Full settings are restricted to trusted extension contexts; content scripts receive only public settings without keys. |
-| `https://www.bilibili.com/*` | Display the subtitle panel on supported Bilibili video pages, read the current video title and URL, and navigate the video player when the user clicks a timestamp. The page match also supports Bilibili navigation between pages without a full reload. |
-| `https://api.bilibili.com/*` | Retrieve current video/part metadata and available subtitle URLs from Bilibili's video and player APIs. Requests use existing Bilibili browser cookies for the user's current access; the extension does not read or store cookie values. |
-| `https://*.hdslb.com/*` | Retrieve subtitle JSON files from Bilibili's subtitle CDN hosts returned by its APIs, including aisubtitle.hdslb.com. Subtitle-file requests omit credentials. This permission supports subtitle retrieval and is not used to execute remote code. |
-| `https://api.openai.com/*` | Send the selected transcript, video metadata, task prompts and any submitted summary focus directly to OpenAI's official API when the user has enabled AI and selected OpenAI. The user's saved OpenAI key is used for authentication. |
-| `https://api.deepseek.com/*` | Send the selected transcript, video metadata, task prompts and any submitted summary focus directly to DeepSeek's official API when the user has enabled AI and selected DeepSeek. The user's saved DeepSeek key is used for authentication. |
+| content script `https://www.bilibili.com/*` | Display the subtitle panel on supported Bilibili video pages, read the current video title and URL, and navigate the video player when the user clicks a timestamp. The page match also supports Bilibili navigation between pages without a full reload. |
+| `https://api.openai.com/*` | Send the selected transcript, video title, task prompts and any submitted summary focus directly to OpenAI's official API when the user has enabled AI and selected OpenAI. The user's saved OpenAI key is used for authentication. |
+| `https://api.deepseek.com/*` | Send the selected transcript, video title, task prompts and any submitted summary focus directly to DeepSeek's official API when the user has enabled AI and selected DeepSeek. The user's saved DeepSeek key is used for authentication. |
 
 ## Remote code
 
@@ -127,7 +125,7 @@ All executable JavaScript is bundled in the extension package. Network responses
 | 数据类型 | 建议 | 代码事实与范围 |
 |---|---|---|
 | Authentication information（身份验证信息） | 勾选 | 用户提供的 API Key 本地保存，并发给所选服务商用于认证。Bilibili API 请求还由浏览器附带现有 Cookie；扩展不读取 Cookie 值。 |
-| Web history（浏览记录） | 勾选 | AI 请求包含当前 Bilibili 视频的完整 URL 和标题；这并不表示扩展读取 Chrome 历史数据库或汇总全站浏览记录。 |
+| Web history（浏览记录） | 按控制台定义复核 | AI 请求只包含当前视频的标题，不含 URL 或视频标识；扩展不读取 Chrome 历史数据库。标题是否属于此类，以控制台当时的定义为准。 |
 | Website content（网站内容） | 勾选 | 当前字幕及时间戳、标题、字幕来源、视频标识、相关长期补充要求和本次提交的关注点被处理，并在生成时发送给所选服务商。 |
 | Personally identifiable information、Health information、Financial and payment information、Personal communications | 按实际输入和控制台定义复核 | 扩展不主动读取账户资料、支付表单、邮件或私信，也没有相应专门字段；但字幕、补充要求、关注点和完整 URL 可能含个人或敏感信息。不要承诺这些内容绝不包含此类信息，或声称扩展会自动移除它们。 |
 | Location、User activity | 不因权限或功能名称自动勾选；核对实际定义 | 没有定位 API 或使用行为分析埋点。时间戳点击用于本地控制视频，未记录行为分析档案；请求接收方能够看到正常网络连接的 IP 等技术信息。 |

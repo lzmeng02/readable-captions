@@ -29,7 +29,7 @@
   <main>
     <header>
       <h1>Readable Captions（可读字幕）隐私政策</h1>
-      <p class="date">更新日期：2026 年 9 月 7 日</p>
+      <p class="date">更新日期：2026 年 10 月 8 日</p>
     </header>
 
     <div class="intro">
@@ -51,7 +51,7 @@
     <p>每次请求通过 HTTPS 直接发送到你所选的一个服务商：OpenAI（<code>api.openai.com</code>）或 DeepSeek（<code>api.deepseek.com</code>）。请求包含：</p>
     <ul>
       <li>当前所选字幕的完整文本及时间戳；</li>
-      <li>视频标题、完整页面 URL（包括其中的参数）、字幕来源，以及可用的 <code>aid</code> / <code>cid</code>；</li>
+      <li>视频标题；页面 URL、字幕来源和视频标识只在本地使用，不随请求发送；</li>
       <li>用于生成内容的内置提示词、设置页中相关任务的长期补充要求，以及按关注点总结时你在面板提交的关注点、模型及生成参数。</li>
     </ul>
     <p>这些内容可能包含字幕作者或你填写的个人信息。请在开启生成前考虑是否适合交给所选服务商处理。请求不经过开发者服务器。服务商也会接收到建立网络连接所需的技术信息，例如请求的 IP 地址。</p>
@@ -78,7 +78,7 @@
     <section lang="en" aria-labelledby="english-summary">
       <h2 id="english-summary">English summary</h2>
       <p>Readable Captions is a free Bilibili subtitle extension. Optional AI requires your own OpenAI or DeepSeek API key and may incur provider charges. AI is off for a new installation; an explicitly saved choice is preserved on upgrade. Once enabled, generation can start when you open an AI view, a Markdown Note, or a video with an AI view selected as the default.</p>
-      <p>Generation sends the selected transcript and timestamps, video title, full URL, subtitle source, available aid/cid, and applicable saved preferences directly to your selected provider over HTTPS. A focused summary also sends the focus you submit in the panel. Editing this optional field does not send a request; clicking the summary button does. A blank submission requests a general summary, and retry uses the last submitted focus. The API key is used only for authentication. The developer operates no collection backend, analytics, or advertising tracker. Provider handling and retention depend on its applicable API terms, policies, and your account settings.</p>
+      <p>Generation sends the selected transcript and timestamps, video title and applicable saved preferences directly to your selected provider over HTTPS. A focused summary also sends the focus you submit in the panel. Editing this optional field does not send a request; clicking the summary button does. A blank submission requests a general summary, and retry uses the last submitted focus. The API key is used only for authentication. The developer operates no collection backend, analytics, or advertising tracker. Provider handling and retention depend on its applicable API terms, policies, and your account settings.</p>
       <p>Settings, saved summary and reading preferences and separate provider keys are stored in chrome.storage.local, restricted to trusted extension contexts. Panel focus is limited to 2000 characters and kept only in the current panel session; changing videos or successfully changing subtitle languages clears it. Transcripts and generated text are also processed in session memory unless you copy or download them. Bilibili API requests use existing browser cookies; subtitle-file requests omit credentials. You can disable AI, clear saved keys, or uninstall the extension. Exported files and clipboard contents remain under your control; cancelling a request or uninstalling does not remove data already sent to a provider.</p>
       <p>For privacy questions, use the public <a href="https://github.com/lzmeng02/readable-captions/issues" rel="noreferrer">project issue tracker</a> without including keys, cookies, personal information, or sensitive logs.</p>
     </section>
