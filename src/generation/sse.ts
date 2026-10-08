@@ -136,6 +136,10 @@ export function finalizeChatSse(state: ChatStreamState): string {
     if (!state.sawDone) {
         throw new GenerationUserError("provider-response-invalid");
     }
+    if (state.finishReason === "length") {
+        // Still not a completion: the partial text is discarded, but retrying unchanged cannot help.
+        throw new GenerationUserError("output-truncated");
+    }
     if (state.finishReason !== "stop") {
         throw new GenerationUserError("provider-response-invalid");
     }

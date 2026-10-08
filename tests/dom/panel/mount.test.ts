@@ -674,7 +674,7 @@ describe("mountPanel lifecycle", () => {
         clickAction(host, "下载当前内容");
         await Promise.resolve();
 
-        expect.soft(host.shadowRoot?.textContent).toContain("Generation failed. Please try again.");
+        expect.soft(host.shadowRoot?.textContent).toContain("生成失败，请重试。");
         expect.soft(mocks.copyMarkdownText).not.toHaveBeenCalled();
         expect.soft(downloadedFilename).toBe("");
     });
@@ -686,7 +686,7 @@ describe("mountPanel lifecycle", () => {
 
         mocks.generationOptions.at(-1)!.onError(new Error(`provider failure ${leakMarker}`));
 
-        expect.soft(host.shadowRoot?.textContent).toContain("Generation failed. Please try again.");
+        expect.soft(host.shadowRoot?.textContent).toContain("生成失败，请重试。");
         expect(host.shadowRoot?.textContent).not.toContain(leakMarker);
     });
 });

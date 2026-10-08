@@ -35,7 +35,15 @@ describe("chat completion streams", () => {
         ])).rejects.toThrow("The generation provider returned an invalid response. Please try again.");
     });
 
-    it.each(["length", "content_filter", "insufficient_system_resource"])(
+    it("reports a length cutoff as truncation without completing", async () => {
+        await expect(run([
+            'data: {"choices":[{"delta":{"content":"cut"},"finish_reason":null}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n',
+            "data: [DONE]\n\n",
+        ])).rejects.toMatchObject({ code: "output-truncated" });
+    });
+
+    it.each(["content_filter", "insufficient_system_resource"])(
         "rejects finish reason %s",
         async (reason) => {
             await expect(run([
@@ -82,8 +90,31 @@ describe("chat completion streams", () => {
             onToken: vi.fn(),
         }));
 
-        expect(message).toBe("The generation provider rejected the request. Check your provider settings and try again.");
+        expect(message).toBe("The provider did not accept the API Key. Check the key for the selected provider in the extension options.");
         expect(message).not.toContain(leakMarker);
+    });
+
+    it.each([
+        [401, "provider-auth-failed"],
+        [403, "provider-auth-failed"],
+        [402, "provider-quota"],
+        [429, "provider-quota"],
+        [400, "provider-bad-request"],
+        [404, "provider-bad-request"],
+        [422, "provider-bad-request"],
+        [503, "provider-unavailable"],
+        [418, "provider-rejected"],
+    ] as const)("maps HTTP %i to the finite %s code", async (status, code) => {
+        vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status })));
+
+        await expect(streamGenerationFromApi({
+            settings: createSettings({
+                generationProviderSettings: { deepseek: { apiKey: "test-key" } },
+            }),
+            request: generationRequest,
+            signal: new AbortController().signal,
+            onToken: vi.fn(),
+        })).rejects.toMatchObject({ code });
     });
 
     it("redacts plain provider dependency failures", async () => {

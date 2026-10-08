@@ -231,7 +231,7 @@ export function mountPanel(
                 if (!isCurrentRequest()) return;
                 state.requestVersion += 1;
                 state.text = null;
-                state.error = getSafeGenerationErrorMessage(err);
+                state.error = getSafeGenerationErrorMessage(err, uiLanguage);
                 state.isGenerating = false;
                 state.activeAbort = null;
                 if (isGenerationTaskVisible(task)) {

@@ -1,5 +1,5 @@
 import type { ExtensionSettings } from "../settings/types";
-import { GenerationUserError } from "./errors";
+import { GenerationUserError, type GenerationErrorCode } from "./errors";
 import { getGenerationProvider, resolveGenerationProviderModel } from "./provider-catalog";
 import type {
     GenerationReasoningEffort,
@@ -210,6 +210,14 @@ const PROVIDER_STREAM_DECODERS = {
     "chat-completions-sse": decodeChatCompletionsSse,
 } satisfies Record<GenerationStreamDecoderId, ProviderStreamDecoder>;
 
+function toHttpErrorCode(status: number): GenerationErrorCode {
+    if (status === 401 || status === 403) return "provider-auth-failed";
+    if (status === 402 || status === 429) return "provider-quota";
+    if (status === 400 || status === 404 || status === 422) return "provider-bad-request";
+    if (status >= 500) return "provider-unavailable";
+    return "provider-rejected";
+}
+
 export async function streamGenerationFromApi(options: StreamGenerationFromApiOptions): Promise<string> {
     const provider = getGenerationProvider(options.settings.generationProvider);
     const selectedProfile = options.settings.generationProviderSettings[options.settings.generationProvider];
@@ -240,7 +248,8 @@ export async function streamGenerationFromApi(options: StreamGenerationFromApiOp
     }
 
     if (!response.ok) {
-        throw new GenerationUserError("provider-rejected");
+        // Only the numeric status is used; provider-owned text never leaves this function.
+        throw new GenerationUserError(toHttpErrorCode(response.status));
     }
 
     const streamDecoder = PROVIDER_STREAM_DECODERS[providerRequest.streamDecoder];
