@@ -34,3 +34,6 @@ Thumbs.db
 coverage/
 .chrome-dev/
 .worktrees/
+
+# ===== Local evaluation fixtures (third-party captions) =====
+tests/data/

@@ -1,23 +1,25 @@
 {
   "name": "readable-captions",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "npm run build && vite build --watch --mode development",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build": "tsc && vite build --config vite.config.ts && vite build --config vite.background.config.ts && vite build --config vite.options.config.ts && node copy-manifest.mjs"
+    "build": "tsc && vite build --config vite.config.ts && vite build --config vite.background.config.ts && vite build --config vite.options.config.ts && node copy-manifest.mjs",
+    "package": "npm run build && node scripts/package-extension.mjs"
   },
   "dependencies": {
-    "dompurify": "^3.3.3",
+    "dompurify": "^3.4.14",
     "lit": "^3.3.1",
-    "marked": "^18.0.0"
+    "marked": "^18.0.11"
   },
   "devDependencies": {
     "@types/dompurify": "^3.0.5",
     "@types/marked": "^5.0.2",
     "@types/node": "^25.3.0",
+    "fflate": "^0.8.3",
     "jsdom": "^29.1.1",
     "typescript": "~5.9.3",
     "vite": "^7.3.1",

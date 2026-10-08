@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>隐私政策 — Readable Captions（可读字幕）</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #243444; background: #f5f8fa; }
+    body { margin: 0; padding: 32px 20px; line-height: 1.8; }
+    main { max-width: 800px; margin: auto; padding: 36px 44px; background: #fff; border: 1px solid #dce5eb; border-radius: 16px; }
+    h1 { margin: 0 0 8px; font-size: 1.8rem; line-height: 1.4; }
+    h2 { margin-top: 32px; font-size: 1.18rem; color: #153b50; }
+    p, ul { margin: 12px 0; }
+    li + li { margin-top: 8px; }
+    a { color: #006b8f; text-underline-offset: 3px; overflow-wrap: anywhere; }
+    a:focus-visible { outline: 2px solid #006b8f; outline-offset: 3px; }
+    code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    .date { color: #586b79; font-size: .93rem; }
+    .intro { padding: 16px 20px; background: #edf7fb; border-left: 4px solid #007ba3; border-radius: 4px; }
+    .intro p { margin: 0; }
+    footer { margin-top: 36px; padding-top: 16px; border-top: 1px solid #dce5eb; color: #586b79; font-size: .93rem; }
+    @media (max-width: 600px) { body { padding: 12px; } main { padding: 24px 20px; } h1 { font-size: 1.45rem; } }
+    @media print { body { padding: 0; background: #fff; } main { max-width: none; border: 0; padding: 0; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Readable Captions（可读字幕）隐私政策</h1>
+      <p class="date">更新日期：2026 年 9 月 7 日</p>
+    </header>
+
+    <div class="intro">
+      <p>可读字幕帮助你阅读 Bilibili 视频字幕、定位片段，并按需使用 AI 整理内容。扩展本身免费，AI 需要你自备 OpenAI 或 DeepSeek API Key，相关费用由服务商向你收取。开发者没有用于接收字幕或密钥的后台服务，也没有在扩展中加入分析埋点或广告追踪。</p>
+    </div>
+
+    <h2>1. 本地读取和处理的数据</h2>
+    <p>在受支持的 Bilibili 视频页面，扩展读取当前视频的字幕及时间戳、页面标题、完整页面 URL、字幕来源和可用的视频标识（<code>aid</code>、<code>cid</code>），用于显示原文、切换字幕、跳转播放位置以及生成和导出内容。它不读取 Chrome 的浏览历史数据库，也不在其他网站扫描内容。</p>
+    <p>字幕、视频信息、生成结果和你在总结面板填写的关注点在当前扩展运行会话的内存中处理，扩展不把它们作为历史记录写入本地设置存储。关注点只在当前面板会话保留，切换视频或成功切换字幕语言后清空；字幕切换失败会保留。复制或下载由你点击触发，内容随后进入系统剪贴板或你选择的下载位置。</p>
+
+    <h2>2. 保存的设置和 API Key</h2>
+    <p>你填写的 API Key、服务商、模型、思考深度、设置页中的长期总结偏好及阅读稿补充要求、AI 开关、默认视图和导出偏好保存在当前 Chrome 配置文件的 <code>chrome.storage.local</code> 中。面板中针对当前视频的关注点不写入这些设置。OpenAI 和 DeepSeek 的 Key 与模型分别保存；扩展不使用 Chrome 同步存储来同步这些设置。</p>
+    <p>完整设置的访问权限限制为扩展的可信上下文，即后台服务和设置页。Bilibili 页面中的扩展面板只接收不含密钥的公开设置。API Key 只由后台服务发送给你选择的服务商，用于 API 请求认证，不会作为字幕、提示词或导出内容的一部分发送。</p>
+
+    <h2>3. 何时向 AI 服务商发送数据</h2>
+    <p>新安装时 AI 生成为关闭状态。你可以在设置页阅读外发说明、填写服务商凭据、开启 AI 并保存。升级时会保留之前明确保存的 AI 开关选择。</p>
+    <p>AI 开启后，进入“总结”或“阅读稿”、打开“导出 Markdown Note”或点击生成重试，会按需要发起生成请求。如果你把默认视图设为“总结”或“阅读稿”，打开有字幕的视频时也可能自动开始生成。扩展不会在每次生成前再次询问。关闭 AI 并保存可停止后续生成请求。</p>
+    <p>总结面板允许填写最多 2000 字符的关键词或自然语言关注点。编辑输入不会发起请求；点击总结按钮后，提交的关注点会随当前完整字幕一起发送。留空提交生成普通总结。重新提交会取消本地旧请求并替换当前结果，重试沿用上次提交的关注点；取消不能撤回已发送给服务商的数据。</p>
+    <p>每次请求通过 HTTPS 直接发送到你所选的一个服务商：OpenAI（<code>api.openai.com</code>）或 DeepSeek（<code>api.deepseek.com</code>）。请求包含：</p>
+    <ul>
+      <li>当前所选字幕的完整文本及时间戳；</li>
+      <li>视频标题、完整页面 URL（包括其中的参数）、字幕来源，以及可用的 <code>aid</code> / <code>cid</code>；</li>
+      <li>用于生成内容的内置提示词、设置页中相关任务的长期补充要求，以及按关注点总结时你在面板提交的关注点、模型及生成参数。</li>
+    </ul>
+    <p>这些内容可能包含字幕作者或你填写的个人信息。请在开启生成前考虑是否适合交给所选服务商处理。请求不经过开发者服务器。服务商也会接收到建立网络连接所需的技术信息，例如请求的 IP 地址。</p>
+    <p>第三方如何处理、保留或删除请求与响应，由其适用的 API 服务条款、隐私政策和你的账户设置决定。扩展不为第三方承诺固定的保留期限、处理地点或删除结果。请查看 <a href="https://developers.openai.com/api/docs/guides/your-data" rel="noreferrer">OpenAI API 数据使用说明</a>和 <a href="https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html" rel="noreferrer">DeepSeek 隐私政策</a>。</p>
+
+    <h2>4. Bilibili 请求和网站权限</h2>
+    <p>扩展在 <code>www.bilibili.com</code> 挂载字幕面板，通过 <code>api.bilibili.com</code> 获取视频信息及字幕地址，并从 Bilibili 的 <code>*.hdslb.com</code> 字幕域名读取字幕文件。</p>
+    <p>Bilibili API 请求携带浏览器已有的 Bilibili Cookie，使接口能够依据你当前的登录状态返回字幕信息。扩展不读取或保存 Cookie 的具体值；字幕文件请求使用不携带凭据的方式（<code>credentials: omit</code>）。AI 请求不会转发 Bilibili Cookie。</p>
+
+    <h2>5. 数据用途和你的选择</h2>
+    <p>扩展处理上述数据是为了提供字幕阅读、视频片段定位、可选 AI 整理及导出功能，不用于广告追踪、出售数据或信用评估。扩展不会为开发者建立浏览或使用行为档案。</p>
+    <ul>
+      <li>只使用原文阅读、时间戳跳转和原文导出时，无需配置 API Key，可保持 AI 关闭。</li>
+      <li>你可以关闭 AI 并保存，也可以分别清空两个服务商的 API Key 后保存。设置页的“重置”先修改待保存设置，随后点击保存才会持久化。</li>
+      <li>关闭相关页面可结束其内存中的会话；卸载扩展会移除该扩展在此 Chrome 配置文件中的本地存储。</li>
+      <li>已下载的文件、已复制的内容由你及相应应用管理，卸载扩展不会删除下载文件或清空系统剪贴板。</li>
+      <li>清空本地设置、关闭页面或卸载扩展不会撤回已经发送给服务商的数据。第三方数据或 API Key 撤销需求应通过对应服务商账户处理。</li>
+    </ul>
+
+    <h2>6. 政策更新与联系</h2>
+    <p>数据处理方式变化时，本政策会随扩展更新，并修改上方日期。你可以通过 <a href="https://github.com/lzmeng02/readable-captions/issues" rel="noreferrer">项目 Issues</a>联系维护者，询问隐私问题或报告缺陷。Issues 是公开页面，请只描述问题，不要贴 API Key、Cookie、个人信息或含敏感内容的日志和截图。</p>
+    <p>本页不包含脚本、外部字体、图片或分析工具，可以离线阅读。点击外部链接会打开相应第三方网站，其网站行为遵循各自政策。</p>
+
+    <section lang="en" aria-labelledby="english-summary">
+      <h2 id="english-summary">English summary</h2>
+      <p>Readable Captions is a free Bilibili subtitle extension. Optional AI requires your own OpenAI or DeepSeek API key and may incur provider charges. AI is off for a new installation; an explicitly saved choice is preserved on upgrade. Once enabled, generation can start when you open an AI view, a Markdown Note, or a video with an AI view selected as the default.</p>
+      <p>Generation sends the selected transcript and timestamps, video title, full URL, subtitle source, available aid/cid, and applicable saved preferences directly to your selected provider over HTTPS. A focused summary also sends the focus you submit in the panel. Editing this optional field does not send a request; clicking the summary button does. A blank submission requests a general summary, and retry uses the last submitted focus. The API key is used only for authentication. The developer operates no collection backend, analytics, or advertising tracker. Provider handling and retention depend on its applicable API terms, policies, and your account settings.</p>
+      <p>Settings, saved summary and reading preferences and separate provider keys are stored in chrome.storage.local, restricted to trusted extension contexts. Panel focus is limited to 2000 characters and kept only in the current panel session; changing videos or successfully changing subtitle languages clears it. Transcripts and generated text are also processed in session memory unless you copy or download them. Bilibili API requests use existing browser cookies; subtitle-file requests omit credentials. You can disable AI, clear saved keys, or uninstall the extension. Exported files and clipboard contents remain under your control; cancelling a request or uninstalling does not remove data already sent to a provider.</p>
+      <p>For privacy questions, use the public <a href="https://github.com/lzmeng02/readable-captions/issues" rel="noreferrer">project issue tracker</a> without including keys, cookies, personal information, or sensitive logs.</p>
+    </section>
+
+    <footer>Readable Captions · 可读字幕</footer>
+  </main>
+</body>
+</html>
