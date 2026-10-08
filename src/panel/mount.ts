@@ -63,14 +63,8 @@ function isPanelGenerationMode(mode: Mode): mode is Exclude<GenerationTask, "not
     return mode === "overview" || mode === "intensive";
 }
 
-function buildGenerationMetadata(data: PanelData): GenerationMetadata {
-    return {
-        title: extractVideoTitle(document.title),
-        url: location.href,
-        aid: data.aid,
-        cid: data.cid,
-        source: data.source,
-    };
+function buildGenerationMetadata(): GenerationMetadata {
+    return { title: extractVideoTitle(document.title) };
 }
 
 function getGenerationFileSuffix(mode: Exclude<Mode, "original">): string {
@@ -201,7 +195,7 @@ export function mountPanel(
             request: {
                 transcript: data.transcript,
                 task,
-                metadata: buildGenerationMetadata(data),
+                metadata: buildGenerationMetadata(),
                 ...(task === "overview" && overviewFocus ? { focus: overviewFocus } : {}),
             },
             onToken: (partialText: string) => {

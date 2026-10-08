@@ -56,7 +56,7 @@ export function createSettings(overrides: SettingsOverrides = {}): ExtensionSett
 export const generationRequest: GenerationRequest = {
     task: "overview",
     transcript: [{ from: 0, to: 1, content: "hello" }],
-    metadata: { title: "Video", url: "https://www.bilibili.com/video/BV1abc" },
+    metadata: { title: "Video" },
 };
 
 export function createSseResponse(chunks: readonly string[], init: ResponseInit = {}): Response {
