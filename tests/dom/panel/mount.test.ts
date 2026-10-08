@@ -21,7 +21,7 @@ vi.mock("../../../src/settings/public-client", async () => {
     const { DEFAULT_PUBLIC_SETTINGS } = await import("../../../src/settings/public");
     return {
         watchPublicSettings(listener: (settings: typeof DEFAULT_PUBLIC_SETTINGS) => void) {
-            listener(DEFAULT_PUBLIC_SETTINGS);
+            listener({ ...DEFAULT_PUBLIC_SETTINGS, generationEnabled: true });
             return mocks.stopSettings;
         },
     };
@@ -95,7 +95,7 @@ async function flushPromises(): Promise<void> {
 }
 
 function clickTab(host: HTMLElement, mode: "original" | "intensive" | "overview"): void {
-    const labels = { original: "原文", intensive: "精读", overview: "总览" };
+    const labels = { original: "原文", intensive: "阅读稿", overview: "总结" };
     const button = [...host.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.tab")]
         .find((candidate) => candidate.textContent?.trim() === labels[mode]);
     if (!button) throw new Error(`Missing ${mode} tab`);
@@ -220,7 +220,7 @@ describe("mountPanel lifecycle", () => {
             status: "ready",
         });
 
-        expect(activeTabText(host)).toBe("精读");
+        expect(activeTabText(host)).toBe("阅读稿");
         expect(streamGeneration).toHaveBeenCalledTimes(1);
     });
 
@@ -521,7 +521,8 @@ describe("mountPanel lifecycle", () => {
         const { host, handle } = mountReadyPanel();
         try {
             expect(host.shadowRoot?.querySelector("style[data-rc]")?.textContent)
-                .toMatch(/\.title-area:focus-visible\s*\{[^}]*outline:\s*2px solid #0077a3/s);
+                .toMatch(/\.title-area:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--rc-accent-strong\)/s);
+            expect(host.shadowRoot?.querySelector("style[data-rc]")?.textContent).toContain("--rc-accent-strong: #0077a3");
         } finally {
             handle.dispose();
         }
@@ -623,7 +624,11 @@ describe("mountPanel lifecycle", () => {
         expect(mocks.copyMarkdownText).not.toHaveBeenCalled();
     });
 
-    it("preserves legal hyphens in Original download filenames", () => {
+    it.each([
+        ["original", "GPT-5 教程.txt"],
+        ["intensive", "GPT-5 教程_reading.md"],
+        ["overview", "GPT-5 教程_summary.md"],
+    ] as const)("preserves the title and uses the visible %s export name", (mode, expectedFilename) => {
         document.title = "GPT-5 教程_哔哩哔哩_bilibili";
         vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:download");
         vi.spyOn(window, "setTimeout").mockImplementation(() => 0);
@@ -632,10 +637,14 @@ describe("mountPanel lifecycle", () => {
             downloadedFilename = this.download;
         });
         const { host } = mountReadyPanel();
+        if (mode !== "original") {
+            clickTab(host, mode);
+            mocks.generationOptions.at(-1)!.onDone("# Generated text");
+        }
 
         clickAction(host, "下载当前内容");
 
-        expect(downloadedFilename).toBe("GPT-5 教程.txt");
+        expect(downloadedFilename).toBe(expectedFilename);
     });
 
     it("keeps Overview copy bound to generated Markdown export", async () => {

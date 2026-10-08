@@ -1,11 +1,14 @@
 import { css, html, nothing } from "lit";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { live } from "lit/directives/live.js";
+import { guard } from "lit/directives/guard.js";
 import type { PanelData, SubtitleSelectionUiState } from "./types";
+import { MAX_GENERATION_FOCUS_LENGTH } from "../generation/types";
+import { getTimestampSeconds, renderSafeMarkdown } from "./markdown";
+import { sharedTheme } from "../ui/theme";
 
 export type Mode = "overview" | "intensive" | "original";
-export type PublicSettingsStatus = "pending" | "ready" | "error";
+export type PublicSettingsStatus = "pending" | "ready" | "reconnecting" | "error";
 export type PanelAction = "copy" | "download";
 export type ActionFeedback =
     | { action: PanelAction; status: "success" | "error" }
@@ -16,6 +19,15 @@ export type GenerationUiState = {
     text: string | null;
     error: string | null;
     onRetry: () => void;
+};
+
+export type SummaryFocusUiState = {
+    draft: string;
+    submitted: string;
+    isOpen: boolean;
+    onChange: (value: string) => void;
+    onSubmit: () => void;
+    onOpenChange: (isOpen: boolean) => void;
 };
 
 export type NoteUiState = GenerationUiState & {
@@ -63,9 +75,11 @@ export function panelTemplate(
         onMenuOpenChange: () => undefined,
     },
     noteState?: NoteUiState,
+    summaryFocus?: SummaryFocusUiState,
 ) {
     const generationEnabled = uiOptions.generationEnabled;
     const settingsReady = uiOptions.settingsStatus === "ready";
+    const settingsReadable = settingsReady || uiOptions.settingsStatus === "reconnecting";
     const isCollapsed = uiOptions.isCollapsed;
     const isMenuOpen = uiOptions.isMenuOpen;
     const panelVisibleName = currentLang === "zh"
@@ -152,28 +166,20 @@ export function panelTemplate(
         video.play().catch(() => { });
     };
 
-    const parseTimestamp = (text: string): number | null => {
-        const match = text.match(/\[(\d{1,3}):([0-5]\d)\]/) ?? text.match(/\b(\d{1,3}):([0-5]\d)\b/);
-        if (!match) {
-            return null;
-        }
-
-        return Number(match[1]) * 60 + Number(match[2]);
-    };
-
     const handleMarkdownClick = (event: Event) => {
-        const target = event.target as HTMLElement | null;
-        const text = target?.textContent ?? "";
-        const seconds = parseTimestamp(text);
+        const seconds = getTimestampSeconds(event.target, event.currentTarget);
         if (seconds !== null) {
+            event.preventDefault();
+            event.stopPropagation();
             jump(seconds);
         }
     };
 
-    const renderMarkdown = (text: string) => {
-        const rawHtml = marked.parse(text) as string;
-        return unsafeHTML(DOMPurify.sanitize(rawHtml));
+    const handleMarkdownKey = (event: KeyboardEvent) => {
+        if (getTimestampSeconds(event.target, event.currentTarget) !== null) event.stopPropagation();
     };
+
+    const renderMarkdown = (text: string) => guard([text, currentLang], () => unsafeHTML(renderSafeMarkdown(text, currentLang)));
 
     const emptyState = () => {
         if (data.status === "loading") {
@@ -220,9 +226,9 @@ export function panelTemplate(
 
         let sourceLabel = "未知";
         if (currentLang === "zh") {
-            sourceLabel = data.source === "human_view" ? "人工字幕" : data.source === "ai_wbi" ? "AI 字幕" : "未知";
+            sourceLabel = data.source === "none" ? "未知" : "字幕";
         } else {
-            sourceLabel = data.source === "human_view" ? "Human CC" : data.source === "ai_wbi" ? "AI Auto" : "Unknown";
+            sourceLabel = data.source === "none" ? "Unknown" : "Captions";
         }
 
         const hasSubtitles = data.availableSubtitles && data.availableSubtitles.length > 0;
@@ -307,8 +313,8 @@ export function panelTemplate(
         </div>
     `;
 
-    const renderGenerationView = (title: string, loadingText: string) => {
-        if (!settingsReady) {
+    const renderGenerationView = (loadingText: string, description?: string) => {
+        if (!settingsReadable) {
             return renderUnavailableSettings();
         }
 
@@ -328,13 +334,13 @@ export function panelTemplate(
             return html`
                 <div class="generation-container">
                     <div class="generation-header">
-                        <h3 class="generation-title">${title}</h3>
+                        ${description ? html`<p class="generation-description">${description}</p>` : nothing}
                         <span class="streaming-indicator">
                             <span class="streaming-dot"></span>
                             ${currentLang === "zh" ? "生成中" : "Generating"}
                         </span>
                     </div>
-                    <div class="generation-desc markdown-body" @click=${handleMarkdownClick}>
+                    <div class="generation-desc markdown-body" @click=${handleMarkdownClick} @keydown=${handleMarkdownKey} @keyup=${handleMarkdownKey}>
                         ${renderMarkdown(generationState.text)}
                     </div>
                 </div>
@@ -359,7 +365,7 @@ export function panelTemplate(
                 <div class="generation-container error-state">
                     <svg viewBox="0 0 24 24" width="32" height="32" stroke="#ff6666" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom: 8px;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                     <p class="error-copy">${generationState.error}</p>
-                    <button class="retry-btn" @click=${generationState.onRetry}>
+                    <button class="retry-btn" ?disabled=${!settingsReady} @click=${generationState.onRetry}>
                         ${currentLang === "zh" ? "重试" : "Retry"}
                     </button>
                 </div>
@@ -369,14 +375,14 @@ export function panelTemplate(
         if (generationState?.text) {
             return html`
                 <div class="generation-container">
-                    <div class="generation-header">
-                        <h3 class="generation-title">${title}</h3>
-                        <button class="regenerate-btn" @click=${generationState.onRetry} title="${currentLang === "zh" ? "基于当前字幕重新生成" : "Regenerate with current captions"}">
+                    ${description ? html`<div class="generation-header">
+                        <p class="generation-description">${description}</p>
+                        <button class="regenerate-btn" ?disabled=${!settingsReady} @click=${generationState.onRetry} title="${currentLang === "zh" ? "基于当前字幕重新生成" : "Regenerate with current captions"}">
                             <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"></path><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M3 22v-6h6"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path></svg>
                             ${currentLang === "zh" ? "重新生成" : "Regenerate"}
                         </button>
-                    </div>
-                    <div class="generation-desc markdown-body" @click=${handleMarkdownClick}>
+                    </div>` : nothing}
+                    <div class="generation-desc markdown-body" @click=${handleMarkdownClick} @keydown=${handleMarkdownKey} @keyup=${handleMarkdownKey}>
                         ${renderMarkdown(generationState.text)}
                     </div>
                 </div>
@@ -386,14 +392,71 @@ export function panelTemplate(
         return emptyState();
     };
 
-    const renderOverviewView = () => renderGenerationView(
-        currentLang === "zh" ? "总览" : "Overview",
-        currentLang === "zh" ? "正在判断这个视频是否值得看..." : "Deciding how this video should be read...",
-    );
+    const renderSummaryFocus = () => {
+        if (!summaryFocus || !settingsReadable || !generationEnabled || data.status !== "ready" || !data.transcript?.length) {
+            return nothing;
+        }
+        const overLimit = summaryFocus.draft.length > MAX_GENERATION_FOCUS_LENGTH;
+        const hasFocus = summaryFocus.draft.trim().length > 0;
+        const hasResult = generationState?.isGenerating || generationState?.text || generationState?.error;
+        const changed = hasResult && summaryFocus.draft.trim() !== summaryFocus.submitted;
+        return html`
+            <div class="summary-focus-bar" ?hidden=${summaryFocus.isOpen}>
+                <span class="summary-context" title=${summaryFocus.submitted}>${summaryFocus.submitted
+                    ? (currentLang === "zh" ? `关注：${summaryFocus.submitted}` : `Focus: ${summaryFocus.submitted}`)
+                    : (currentLang === "zh" ? "整个视频" : "Whole video")}</span>
+                ${changed ? html`<span class="draft-indicator" title=${currentLang === "zh" ? "有未提交的关注点修改" : "Unsubmitted focus changes"}>•</span>` : nothing}
+                <button type="button" class="summary-focus-toggle text-action" aria-expanded="false" aria-controls="summary-focus-editor"
+                    @click=${() => summaryFocus.onOpenChange(true)}>${currentLang === "zh" ? (summaryFocus.submitted ? "修改" : "添加关注点") : (summaryFocus.submitted ? "Edit" : "Add focus")}</button>
+                <button type="button" class="icon-btn summary-refresh" ?disabled=${!settingsReady || generationState?.isGenerating}
+                    @click=${generationState?.onRetry} title=${currentLang === "zh" ? "重新生成总结" : "Regenerate summary"}
+                    aria-label=${currentLang === "zh" ? "重新生成总结" : "Regenerate summary"}>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.2 6.2A8 8 0 0 1 20 12M4 12a8 8 0 0 0 13.8 5.8"/></svg>
+                </button>
+            </div>
+            <form id="summary-focus-editor" class="summary-focus" ?hidden=${!summaryFocus.isOpen} @submit=${(event: Event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                summaryFocus.onSubmit();
+            }}>
+                <div class="summary-focus-label">
+                    <label for="summary-focus-input">${currentLang === "zh" ? "你想重点了解什么？（选填）" : "What would you like to focus on? (optional)"}</label>
+                    <button type="button" class="text-action" aria-expanded="true" aria-controls="summary-focus-editor"
+                        @click=${() => summaryFocus.onOpenChange(false)}>${currentLang === "zh" ? "收起" : "Hide"}</button>
+                </div>
+                <div class="focus-composer">
+                <textarea id="summary-focus-input" rows="2" maxlength=${MAX_GENERATION_FOCUS_LENGTH}
+                    .value=${live(summaryFocus.draft)} aria-describedby="summary-focus-hint" aria-invalid=${overLimit ? "true" : "false"}
+                    placeholder=${currentLang === "zh" ? "留空总结整个视频，或输入问题 / 关键词" : "Leave blank for the whole video, or enter a question"}
+                    @keydown=${(event: KeyboardEvent) => event.stopPropagation()}
+                    @keyup=${(event: KeyboardEvent) => event.stopPropagation()}
+                    @keypress=${(event: KeyboardEvent) => event.stopPropagation()}
+                    @input=${(event: Event) => summaryFocus.onChange((event.target as HTMLTextAreaElement).value)}></textarea>
+                    <button type="submit" class="summary-submit" aria-label=${hasFocus
+                        ? (currentLang === "zh" ? "按关注点总结" : "Summarize focus")
+                        : (currentLang === "zh" ? "总结视频" : "Summarize video")}
+                        ?disabled=${!settingsReady || overLimit || (generationState?.isGenerating && !changed)}>${currentLang === "zh" ? "总结" : "Summarize"}</button>
+                </div>
+                <span id="summary-focus-hint" class=${overLimit ? "focus-error" : "sr-only"}>${overLimit
+                        ? (currentLang === "zh" ? `最多 ${MAX_GENERATION_FOCUS_LENGTH} 个字符` : `Maximum ${MAX_GENERATION_FOCUS_LENGTH} characters`)
+                        : (currentLang === "zh" ? "留空总结整个视频，关注点仅用于当前视频。" : "Leave blank for the whole video. Focus applies only to this video.")}</span>
+                ${changed ? html`<p class="summary-draft-hint">${currentLang === "zh" ? "关注点已修改，点击按钮后生效。" : "Focus changed. Submit to update the summary."}
+                    <span class="editing-summary-context">${currentLang === "zh" ? "当前结果：" : "Current result: "}${summaryFocus.submitted || (currentLang === "zh" ? "整个视频" : "Whole video")}</span>
+                </p>` : nothing}
+            </form>
+        `;
+    };
+
+    const renderOverviewView = () => html`
+        ${renderSummaryFocus()}
+        ${renderGenerationView(
+            currentLang === "zh" ? "正在整理视频中的重要信息..." : "Summarizing the video...",
+        )}
+    `;
 
     const renderIntensiveView = () => renderGenerationView(
-        currentLang === "zh" ? "精读稿" : "Intensive Read",
-        currentLang === "zh" ? "正在整理高信息密度阅读稿..." : "Generating intensive read...",
+        currentLang === "zh" ? "正在整理阅读稿..." : "Preparing the reading version...",
+        currentLang === "zh" ? "去掉口水话，保留过程与细节" : "Remove spoken filler; keep the reasoning and details",
     );
 
     const renderNoteDrawer = () => {
@@ -402,7 +465,7 @@ export function panelTemplate(
         }
 
         const noteBody = () => {
-            if (!settingsReady) {
+            if (!settingsReadable) {
                 return renderUnavailableSettings();
             }
 
@@ -415,7 +478,7 @@ export function panelTemplate(
                     <div class="note-status-row">
                         <span class="streaming-indicator"><span class="streaming-dot"></span>${currentLang === "zh" ? "生成中" : "Generating"}</span>
                     </div>
-                    <div class="note-preview markdown-body" @click=${handleMarkdownClick}>${renderMarkdown(noteState.text)}</div>
+                    <div class="note-preview markdown-body" @click=${handleMarkdownClick} @keydown=${handleMarkdownKey} @keyup=${handleMarkdownKey}>${renderMarkdown(noteState.text)}</div>
                 `;
             }
 
@@ -436,7 +499,7 @@ export function panelTemplate(
                 return html`
                     <div class="note-loading">
                         <p class="error-copy">${noteState.error}</p>
-                        <button class="retry-btn" @click=${noteState.onRetry}>${currentLang === "zh" ? "重试" : "Retry"}</button>
+                        <button class="retry-btn" ?disabled=${!settingsReady} @click=${noteState.onRetry}>${currentLang === "zh" ? "重试" : "Retry"}</button>
                     </div>
                 `;
             }
@@ -444,16 +507,16 @@ export function panelTemplate(
             if (noteState.text) {
                 return html`
                     <div class="note-actions">
-                        <button class="note-action-btn primary" @click=${(event: Event) => invokeAction(event, noteState.onCopy)}>${currentLang === "zh" ? "复制 Markdown" : "Copy Markdown"}</button>
-                        <button class="note-action-btn" @click=${(event: Event) => invokeAction(event, noteState.onDownload)}>${currentLang === "zh" ? "下载 .md" : "Download .md"}</button>
+                        <button class="note-action-btn primary" ?disabled=${!settingsReady} @click=${(event: Event) => invokeAction(event, noteState.onCopy)}>${currentLang === "zh" ? "复制 Markdown" : "Copy Markdown"}</button>
+                        <button class="note-action-btn" ?disabled=${!settingsReady} @click=${(event: Event) => invokeAction(event, noteState.onDownload)}>${currentLang === "zh" ? "下载 .md" : "Download .md"}</button>
                     </div>
-                    <div class="note-preview markdown-body" @click=${handleMarkdownClick}>${renderMarkdown(noteState.text)}</div>
+                    <div class="note-preview markdown-body" @click=${handleMarkdownClick} @keydown=${handleMarkdownKey} @keyup=${handleMarkdownKey}>${renderMarkdown(noteState.text)}</div>
                 `;
             }
 
             return html`
                 <div class="note-loading">
-                    <button class="retry-btn" @click=${noteState.onRetry}>${currentLang === "zh" ? "生成 Note" : "Generate Note"}</button>
+                    <button class="retry-btn" ?disabled=${!settingsReady} @click=${noteState.onRetry}>${currentLang === "zh" ? "生成 Note" : "Generate Note"}</button>
                 </div>
             `;
         };
@@ -580,8 +643,8 @@ export function panelTemplate(
             ${!isCollapsed ? html`
                 <nav class="bili-tabs">
                     ${tab("original", currentLang === "zh" ? "原文" : "Original")}
-                    ${tab("intensive", currentLang === "zh" ? "精读" : "Intensive")}
-                    ${tab("overview", currentLang === "zh" ? "总览" : "Overview")}
+                    ${tab("intensive", currentLang === "zh" ? "阅读稿" : "Reading")}
+                    ${tab("overview", currentLang === "zh" ? "总结" : "Summary")}
                 </nav>
 
                 <main class="content">${content()}</main>
@@ -592,6 +655,8 @@ export function panelTemplate(
 }
 
 export const panelStyles = css`
+    ${sharedTheme}
+
     :host {
         all: initial;
         font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -617,12 +682,13 @@ export const panelStyles = css`
         max-height: 85vh;
         display: flex;
         flex-direction: column;
-        border-radius: 6px;
-        background: #ffffff;
-        border: 1px solid #e3e5e7;
+        border-radius: var(--rc-radius);
+        background: var(--rc-surface);
+        border: 1px solid var(--rc-line);
         overflow: hidden;
-        color: #18191c;
+        color: var(--rc-text);
         position: relative;
+        box-shadow: 0 2px 8px rgb(24 25 28 / 3%);
     }
 
     .panel.menu-open {
@@ -647,8 +713,8 @@ export const panelStyles = css`
         padding: 6px 16px;
         border-top: 1px solid #f1f2f3;
         border-bottom: 1px solid #f1f2f3;
-        background: #f6f7f8;
-        color: #61666d;
+        background: var(--rc-surface-muted);
+        color: var(--rc-muted);
         font-size: 12px;
         line-height: 1.4;
     }
@@ -692,7 +758,7 @@ export const panelStyles = css`
     }
 
     .title-area:focus-visible {
-        outline: 2px solid #0077a3;
+        outline: 2px solid var(--rc-accent-strong);
         outline-offset: 2px;
         border-radius: 4px;
     }
@@ -700,7 +766,7 @@ export const panelStyles = css`
     .title {
         font-size: 15px;
         font-weight: 600;
-        color: #18191c;
+        color: var(--rc-text);
     }
 
     .sub-title {
@@ -725,19 +791,19 @@ export const panelStyles = css`
         border-radius: 4px;
         border: none;
         background: transparent;
-        color: #9499a0;
+        color: var(--rc-subtle);
         cursor: pointer;
         transition: all 0.2s;
     }
 
     .icon-btn:hover {
-        background: #f4f5f7;
-        color: #18191c;
+        background: var(--rc-surface-muted);
+        color: var(--rc-text);
     }
 
     .icon-btn.active {
-        background: #e3e5e7;
-        color: #18191c;
+        background: var(--rc-line);
+        color: var(--rc-text);
     }
 
     .more-actions-wrapper {
@@ -760,9 +826,9 @@ export const panelStyles = css`
         right: 0;
         width: 190px;
         padding: 6px;
-        border: 1px solid #e3e5e7;
+        border: 1px solid var(--rc-line);
         border-radius: 8px;
-        background: #ffffff;
+        background: var(--rc-surface);
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
         z-index: 100;
         display: flex;
@@ -778,7 +844,7 @@ export const panelStyles = css`
         border: none;
         border-radius: 6px;
         background: transparent;
-        color: #18191c;
+        color: var(--rc-text);
         cursor: pointer;
         font-size: 13px;
         line-height: 1.4;
@@ -790,7 +856,7 @@ export const panelStyles = css`
 
     .overflow-item-icon {
         flex: 0 0 auto;
-        color: #9499a0;
+        color: var(--rc-subtle);
         transition: color 0.2s;
     }
 
@@ -801,20 +867,20 @@ export const panelStyles = css`
 
     .overflow-item:hover,
     .overflow-item:focus-visible {
-        background: #f4f5f7;
-        color: #00aeec;
+        background: var(--rc-surface-muted);
+        color: var(--rc-accent);
         outline: none;
     }
 
     .overflow-item:hover .overflow-item-icon,
     .overflow-item:focus-visible .overflow-item-icon {
-        color: #00aeec;
+        color: var(--rc-accent);
     }
 
     .bili-tabs {
         display: flex;
         padding: 0 8px;
-        border-bottom: 1px solid #e3e5e7;
+        border-bottom: 1px solid var(--rc-line);
         flex-shrink: 0;
     }
 
@@ -827,7 +893,7 @@ export const panelStyles = css`
         font-size: 14px;
         font-family: inherit;
         white-space: nowrap;
-        color: #61666d;
+        color: var(--rc-muted);
         cursor: pointer;
         position: relative;
         border-radius: 4px 4px 0 0;
@@ -835,12 +901,12 @@ export const panelStyles = css`
     }
 
     .bili-tabs .tab:hover {
-        color: #18191c;
-        background: #f4f5f7;
+        color: var(--rc-text);
+        background: var(--rc-surface-muted);
     }
 
     .bili-tabs .tab.active {
-        color: #00aeec;
+        color: var(--rc-accent-strong);
         font-weight: 500;
     }
 
@@ -852,13 +918,13 @@ export const panelStyles = css`
         transform: translateX(-50%);
         width: 28px;
         height: 2px;
-        background: #00aeec;
+        background: var(--rc-accent);
         border-radius: 2px;
         transition: width 0.3s ease;
     }
 
     .content {
-        padding: 12px 12px 16px;
+        padding: 14px 16px 18px;
         overflow-y: auto;
         flex: 1;
         display: flex;
@@ -877,7 +943,7 @@ export const panelStyles = css`
 
     .content::-webkit-scrollbar-thumb,
     .note-preview::-webkit-scrollbar-thumb {
-        background: #e3e5e7;
+        background: var(--rc-line);
         border-radius: 3px;
     }
 
@@ -893,13 +959,13 @@ export const panelStyles = css`
 
     .meta-info {
         font-size: 11px;
-        color: #9499a0;
+        color: var(--rc-subtle);
         opacity: 0.8;
     }
 
     .meta-divider {
         margin: 0 6px;
-        color: #e3e5e7;
+        color: var(--rc-line);
     }
 
     .lang-selector {
@@ -912,27 +978,27 @@ export const panelStyles = css`
         appearance: none;
         -webkit-appearance: none;
         background: transparent;
-        border: 1px solid #e3e5e7;
+        border: 1px solid var(--rc-line);
         border-radius: 4px;
         padding: 2px 20px 2px 8px;
         font-size: 12px;
         font-family: inherit;
-        color: #61666d;
+        color: var(--rc-muted);
         cursor: pointer;
         outline: none;
         transition: all 0.2s;
     }
 
     .lang-select:hover {
-        border-color: #00aeec;
-        color: #00aeec;
+        border-color: var(--rc-accent);
+        color: var(--rc-accent);
     }
 
     .lang-arrow {
         position: absolute;
         right: 6px;
         pointer-events: none;
-        color: #9499a0;
+        color: var(--rc-subtle);
     }
 
     .list {
@@ -955,7 +1021,7 @@ export const panelStyles = css`
     }
 
     .line:hover {
-        background: #f4f5f7;
+        background: var(--rc-surface-muted);
     }
 
     .t {
@@ -963,19 +1029,19 @@ export const panelStyles = css`
         min-width: 38px;
         font-size: 11px;
         font-weight: 400;
-        color: #9499a0;
+        color: var(--rc-subtle);
         font-variant-numeric: tabular-nums;
         flex: 0 0 auto;
         transition: color 0.2s;
     }
 
     .line:hover .t {
-        color: #00aeec;
+        color: var(--rc-accent);
     }
 
     .c {
         flex: 1 1 auto;
-        color: #18191c;
+        color: var(--rc-text);
         font-size: 14px;
         line-height: 1.8;
     }
@@ -984,7 +1050,145 @@ export const panelStyles = css`
         display: flex;
         flex-direction: column;
         gap: 12px;
-        padding: 0 8px;
+        padding: 0;
+        min-width: 0;
+    }
+
+    .summary-focus {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin: 0 0 16px;
+        font-size: 12px;
+        color: var(--rc-muted);
+    }
+
+    .summary-focus label {
+        color: var(--rc-text);
+        font-weight: 500;
+    }
+
+    .summary-focus[hidden],
+    .summary-focus-bar[hidden] { display: none; }
+
+    .summary-focus-label,
+    .summary-focus-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .summary-focus-label { justify-content: space-between; }
+
+    .summary-focus-bar {
+        padding-bottom: 10px;
+        margin-bottom: 16px;
+        border-bottom: 1px solid var(--rc-line);
+    }
+
+    .text-action {
+        flex-shrink: 0;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--rc-accent-strong);
+        font: inherit;
+        font-size: 12px;
+        padding: 4px;
+        cursor: pointer;
+    }
+
+    .text-action:hover { background: var(--rc-accent-soft); }
+    .draft-indicator { color: #a16600; }
+
+    .focus-composer {
+        display: flex;
+        align-items: flex-end;
+        border: 1px solid var(--rc-line);
+        border-radius: var(--rc-radius);
+        background: var(--rc-surface-muted);
+    }
+
+    .focus-composer:focus-within {
+        border-color: var(--rc-accent);
+        background: var(--rc-surface);
+    }
+
+    .summary-focus textarea {
+        box-sizing: border-box;
+        width: 0;
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 60px;
+        max-height: 144px;
+        resize: vertical;
+        border: 0;
+        border-radius: var(--rc-radius);
+        padding: 10px;
+        font: inherit;
+        font-size: 13px;
+        line-height: 1.6;
+        color: var(--rc-text);
+        background: transparent;
+    }
+
+    .summary-focus textarea:focus-visible { outline: none; }
+
+    .text-action:focus-visible,
+    .icon-btn:focus-visible,
+    .summary-submit:focus-visible,
+    .timestamp-link:focus-visible {
+        outline: 2px solid var(--rc-accent-strong);
+        outline-offset: 2px;
+    }
+
+    .summary-submit {
+        flex: 0 0 auto;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 7px 12px;
+        margin: 8px;
+        background: var(--rc-accent-soft);
+        color: var(--rc-accent-strong);
+        font: inherit;
+        font-weight: 500;
+        cursor: pointer;
+    }
+
+    .summary-submit:hover:not(:disabled) { border-color: var(--rc-accent); }
+
+    .summary-submit:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    .summary-focus .focus-error { color: #c52b2b; }
+    .summary-draft-hint { margin: 0; }
+    .editing-summary-context { display: block; overflow-wrap: anywhere; }
+
+    .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .summary-context {
+        margin: 0;
+        flex: 1;
+        min-width: 0;
+        color: var(--rc-muted);
+        font-size: 12px;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 1;
+        overflow: hidden;
     }
 
     .generation-header {
@@ -992,39 +1196,36 @@ export const panelStyles = css`
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        margin-bottom: 2px;
+        margin-bottom: 12px;
     }
 
-    .generation-title {
+    .generation-description {
         margin: 0;
-        font-size: 14px;
-        font-weight: 600;
-        color: #18191c;
-        display: flex;
-        align-items: center;
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--rc-muted);
     }
 
     .generation-desc {
-        color: #18191c;
+        color: var(--rc-text);
         font-size: 14px;
         line-height: 1.8;
     }
+
+    .markdown-body { overflow-wrap: anywhere; }
 
     .markdown-body h1,
     .markdown-body h2,
     .markdown-body h3,
     .markdown-body h4 {
-        margin: 12px 0 8px;
+        margin: 20px 0 10px;
         font-weight: 600;
         font-size: 14px;
-        color: #18191c;
+        color: var(--rc-text);
     }
 
-    .markdown-body h3 {
-        margin: 20px 0 10px;
-        font-size: 15px;
-        color: #00aeec;
-    }
+    .markdown-body h1 { font-size: 16px; }
+    .markdown-body h2 { font-size: 15px; }
 
     .markdown-body h1:first-child,
     .markdown-body h2:first-child,
@@ -1034,7 +1235,7 @@ export const panelStyles = css`
     }
 
     .markdown-body p {
-        margin: 0 0 16px;
+        margin: 0 0 12px;
         font-size: 14px;
         line-height: 1.8;
     }
@@ -1055,36 +1256,68 @@ export const panelStyles = css`
 
     .markdown-body strong {
         font-weight: 600;
-        color: #18191c;
+        color: var(--rc-text);
     }
 
     .markdown-body blockquote {
         margin: 0 0 12px;
         padding-left: 12px;
-        border-left: 4px solid #e3e5e7;
-        color: #61666d;
+        border-left: 4px solid var(--rc-line);
+        color: var(--rc-muted);
     }
 
     .markdown-body code {
         font-family: monospace;
-        background-color: #f4f5f7;
+        background-color: var(--rc-surface-muted);
         padding: 2px 4px;
         border-radius: 4px;
         font-size: 12px;
     }
 
     .markdown-body a,
-    .markdown-body li,
-    .markdown-body p {
-        cursor: default;
+    .markdown-body a:visited {
+        color: var(--rc-accent-strong);
+        text-decoration: underline;
+        text-underline-offset: 3px;
     }
+
+    .markdown-body pre {
+        overflow-x: auto;
+        padding: 12px;
+        background: var(--rc-surface-muted);
+        border-radius: 6px;
+    }
+
+    .markdown-body pre code { padding: 0; background: transparent; }
+    .markdown-body table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+    .markdown-body th, .markdown-body td { padding: 6px 10px; border: 1px solid var(--rc-line); }
+
+    .timestamp-link {
+        display: inline-flex;
+        align-items: center;
+        vertical-align: baseline;
+        padding: 1px 5px;
+        margin: 0 2px;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        color: var(--rc-accent-strong);
+        background: var(--rc-accent-soft);
+        font: inherit;
+        font-size: 12px;
+        line-height: 1.6;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        cursor: pointer;
+    }
+
+    .timestamp-link:hover { border-color: var(--rc-accent); }
 
     .empty-state {
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        color: #9499a0;
+        color: var(--rc-subtle);
         font-size: 13px;
         padding: 60px 0;
         gap: 12px;
@@ -1098,7 +1331,7 @@ export const panelStyles = css`
         align-items: center;
         justify-content: center;
         padding: 0 16px;
-        color: #9499a0;
+        color: var(--rc-subtle);
         font-size: 13px;
         flex: 1;
         min-height: 260px;
@@ -1118,7 +1351,7 @@ export const panelStyles = css`
     }
 
     .bili-loading .path {
-        stroke: #00aeec;
+        stroke: var(--rc-accent);
         stroke-dasharray: 1, 200;
         stroke-dashoffset: 0;
         animation: dash 1.5s ease-in-out infinite;
@@ -1136,7 +1369,7 @@ export const panelStyles = css`
     }
 
     .retry-btn {
-        background: #00aeec;
+        background: var(--rc-accent-strong);
         color: #fff;
         border: none;
         border-radius: 4px;
@@ -1147,7 +1380,7 @@ export const panelStyles = css`
     }
 
     .retry-btn:hover {
-        background: #00bdfa;
+        background: #00658b;
     }
 
     .regenerate-btn {
@@ -1155,7 +1388,7 @@ export const panelStyles = css`
         align-items: center;
         gap: 4px;
         background: transparent;
-        color: #9499a0;
+        color: var(--rc-subtle);
         border: none;
         border-radius: 4px;
         padding: 4px 8px;
@@ -1166,8 +1399,8 @@ export const panelStyles = css`
     }
 
     .regenerate-btn:hover {
-        background: #f4f5f7;
-        color: #00aeec;
+        background: var(--rc-surface-muted);
+        color: var(--rc-accent);
     }
 
     .streaming-indicator {
@@ -1175,7 +1408,7 @@ export const panelStyles = css`
         align-items: center;
         gap: 6px;
         font-size: 12px;
-        color: #00aeec;
+        color: var(--rc-accent);
         user-select: none;
         flex: 0 0 auto;
     }
@@ -1184,7 +1417,7 @@ export const panelStyles = css`
         width: 6px;
         height: 6px;
         border-radius: 50%;
-        background: #00aeec;
+        background: var(--rc-accent);
         animation: pulse 1.2s ease-in-out infinite;
     }
 
@@ -1196,7 +1429,7 @@ export const panelStyles = css`
     .error-copy {
         text-align: center;
         margin: 0 0 16px 0;
-        color: #18191c;
+        color: var(--rc-text);
         font-size: 13px;
         line-height: 1.5;
     }
@@ -1210,9 +1443,9 @@ export const panelStyles = css`
         z-index: 80;
         display: flex;
         flex-direction: column;
-        border: 1px solid #e3e5e7;
+        border: 1px solid var(--rc-line);
         border-radius: 8px;
-        background: #ffffff;
+        background: var(--rc-surface);
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
         overflow: hidden;
     }
@@ -1223,7 +1456,7 @@ export const panelStyles = css`
         justify-content: space-between;
         height: 44px;
         padding: 0 12px 0 14px;
-        border-bottom: 1px solid #e3e5e7;
+        border-bottom: 1px solid var(--rc-line);
         flex: 0 0 auto;
     }
 
@@ -1231,7 +1464,7 @@ export const panelStyles = css`
         margin: 0;
         font-size: 14px;
         font-weight: 600;
-        color: #18191c;
+        color: var(--rc-text);
     }
 
     .note-close {
@@ -1243,13 +1476,13 @@ export const panelStyles = css`
         border: none;
         border-radius: 4px;
         background: transparent;
-        color: #9499a0;
+        color: var(--rc-subtle);
         cursor: pointer;
     }
 
     .note-close:hover {
-        background: #f4f5f7;
-        color: #18191c;
+        background: var(--rc-surface-muted);
+        color: var(--rc-text);
     }
 
     .note-actions {
@@ -1261,29 +1494,29 @@ export const panelStyles = css`
     }
 
     .note-action-btn {
-        border: 1px solid #e3e5e7;
+        border: 1px solid var(--rc-line);
         border-radius: 4px;
-        background: #ffffff;
-        color: #61666d;
+        background: var(--rc-surface);
+        color: var(--rc-muted);
         cursor: pointer;
         font-size: 13px;
         padding: 6px 12px;
     }
 
     .note-action-btn.primary {
-        border-color: #00aeec;
-        background: #00aeec;
-        color: #ffffff;
+        border-color: var(--rc-accent-strong);
+        background: var(--rc-accent-strong);
+        color: var(--rc-surface);
     }
 
     .note-action-btn:hover {
-        border-color: #00aeec;
-        color: #00aeec;
+        border-color: var(--rc-accent);
+        color: var(--rc-accent);
     }
 
     .note-action-btn.primary:hover {
-        background: #00bdfa;
-        color: #ffffff;
+        background: #00658b;
+        color: var(--rc-surface);
     }
 
     .note-preview {
@@ -1301,7 +1534,7 @@ export const panelStyles = css`
         align-items: center;
         justify-content: center;
         padding: 24px;
-        color: #9499a0;
+        color: var(--rc-subtle);
         font-size: 13px;
     }
 

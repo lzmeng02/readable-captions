@@ -143,8 +143,8 @@ describe("settings storage", () => {
         expect(saved).not.toHaveProperty("generationModels");
         expect(saved).toMatchObject({
             generationProviderSettings: {
-                openai: { apiKey: "oa-test-key", models: { overview: "gpt-test", intensive: "" } },
-                deepseek: { apiKey: "", models: { overview: "", intensive: "" } },
+                openai: { apiKey: "oa-test-key", models: { overview: "gpt-test", intensive: "" }, reasoningEfforts: { overview: "default", intensive: "default" } },
+                deepseek: { apiKey: "", models: { overview: "", intensive: "" }, reasoningEfforts: { overview: "low", intensive: "high" } },
             },
         });
         expect(set).toHaveBeenCalledWith({
@@ -230,8 +230,8 @@ describe("settings storage", () => {
         expect(listener).toHaveBeenCalledWith(expect.objectContaining({
             generationProvider: "openai",
             generationProviderSettings: {
-                openai: { apiKey: "oa-test-key", models: { overview: "gpt-test", intensive: "" } },
-                deepseek: { apiKey: "", models: { overview: "", intensive: "" } },
+                openai: { apiKey: "oa-test-key", models: { overview: "gpt-test", intensive: "" }, reasoningEfforts: { overview: "default", intensive: "default" } },
+                deepseek: { apiKey: "", models: { overview: "", intensive: "" }, reasoningEfforts: { overview: "low", intensive: "high" } },
             },
         }), { revision: null });
         expect(listener.mock.calls[0]?.[0]).not.toHaveProperty("generationAccessMode");

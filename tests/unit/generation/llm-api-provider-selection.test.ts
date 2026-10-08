@@ -21,10 +21,11 @@ describe("provider request selection", () => {
             generationApiKey: "wrong-deepseek-trap",
             generationModels: { overview: "wrong-deepseek-model", intensive: "wrong-deepseek-model" },
             generationProviderSettings: {
-                openai: { apiKey: "oa-test-key", models: { overview: "gpt-test", intensive: "gpt-test" } },
+                openai: { apiKey: "oa-test-key", models: { overview: "gpt-test", intensive: "gpt-test" }, reasoningEfforts: { overview: "high", intensive: "high" } },
                 deepseek: {
                     apiKey: "ds-test-key",
                     models: { overview: "deepseek-test", intensive: "deepseek-test" },
+                    reasoningEfforts: { overview: "high", intensive: "high" },
                 },
             },
         } as any;
@@ -59,8 +60,8 @@ describe("provider request selection", () => {
             generationApiKey: "wrong-openai-trap",
             generationModels: { overview: "wrong-openai-model", intensive: "wrong-openai-model" },
             generationProviderSettings: {
-                openai: { apiKey: "oa-test-key", models: { overview: "gpt-test", intensive: "gpt-test" } },
-                deepseek: { apiKey: "ds-test-key", models: { overview: "", intensive: "" } },
+                openai: { apiKey: "oa-test-key", models: { overview: "gpt-test", intensive: "gpt-test" }, reasoningEfforts: { overview: "high", intensive: "high" } },
+                deepseek: { apiKey: "ds-test-key", models: { overview: "", intensive: "" }, reasoningEfforts: { overview: "high", intensive: "high" } },
             },
         } as any;
 
@@ -83,7 +84,7 @@ describe("provider request selection", () => {
         }).toEqual({
             url: "https://api.deepseek.com/chat/completions",
             authorization: "Bearer ds-test-key",
-            model: "deepseek-v4-flash",
+            model: "deepseek-flash",
             thinking: { type: "enabled" },
             reasoningEffort: "high",
             hasExtraBody: false,
@@ -99,7 +100,7 @@ describe("provider request selection", () => {
             generationModels: { overview: "wrong-global-model", intensive: "wrong-global-model" },
             generationProviderSettings: {
                 openai: { apiKey: "", models: { overview: "gpt-test", intensive: "gpt-test" } },
-                deepseek: { apiKey: "ds-test-key", models: { overview: "", intensive: "" } },
+                deepseek: { apiKey: "ds-test-key", models: { overview: "", intensive: "" }, reasoningEfforts: { overview: "high", intensive: "high" } },
             },
         } as any;
 

@@ -37,25 +37,59 @@ function toError(errorValue: unknown): Error {
 
 const RECONNECT_BASE_DELAY_MS = 100;
 const RECONNECT_MAX_DELAY_MS = 5000;
+const RECONNECT_GRACE_MS = 1500;
 
 export function watchPublicSettings(
     onSettings: (settings: PublicExtensionSettings) => void,
     onError: (error: Error) => void,
+    onReconnecting?: () => void,
 ): () => void {
     let activePort: RuntimePort | null = null;
     let connectionGeneration = 0;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let outageTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectDelayMs = RECONNECT_BASE_DELAY_MS;
+    let hasReceivedSettings = false;
+    let reconnectingReported = false;
     let outageReported = false;
     let stopped = false;
+
+    const clearOutageTimer = (): void => {
+        if (outageTimer !== null) {
+            clearTimeout(outageTimer);
+            outageTimer = null;
+        }
+    };
 
     const reportOutage = (error: Error): void => {
         if (stopped || outageReported) {
             return;
         }
 
+        clearOutageTimer();
         outageReported = true;
         onError(error);
+    };
+
+    const handleTransportOutage = (error: Error): void => {
+        if (stopped || outageReported || reconnectingReported) {
+            return;
+        }
+
+        if (!hasReceivedSettings || !onReconnecting) {
+            reportOutage(error);
+            return;
+        }
+
+        reconnectingReported = true;
+        onReconnecting();
+        if (stopped) {
+            return;
+        }
+        outageTimer = setTimeout(() => {
+            outageTimer = null;
+            reportOutage(error);
+        }, RECONNECT_GRACE_MS);
     };
 
     const scheduleReconnect = (error: Error): void => {
@@ -63,7 +97,7 @@ export function watchPublicSettings(
             return;
         }
 
-        reportOutage(error);
+        handleTransportOutage(error);
         if (stopped || reconnectTimer !== null) {
             return;
         }
@@ -115,6 +149,9 @@ export function watchPublicSettings(
             }
 
             if (message.type === "settings") {
+                clearOutageTimer();
+                hasReceivedSettings = true;
+                reconnectingReported = false;
                 outageReported = false;
                 reconnectDelayMs = RECONNECT_BASE_DELAY_MS;
                 onSettings(message.settings);
@@ -142,6 +179,7 @@ export function watchPublicSettings(
 
         stopped = true;
         connectionGeneration += 1;
+        clearOutageTimer();
         if (reconnectTimer !== null) {
             clearTimeout(reconnectTimer);
             reconnectTimer = null;

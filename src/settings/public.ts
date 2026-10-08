@@ -34,6 +34,7 @@ function getGenerationSettingsKey(settings: ExtensionSettings): string {
     return digestString(JSON.stringify({
         provider: settings.generationProvider,
         models: selectedProfile.models,
+        reasoningEfforts: selectedProfile.reasoningEfforts,
         prompts: settings.generationPromptTemplates,
     }));
 }

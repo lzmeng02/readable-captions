@@ -122,6 +122,184 @@ describe("watchPublicSettings", () => {
         stop();
     });
 
+    it("reports initial connection failures immediately even with a reconnecting callback", () => {
+        vi.useFakeTimers();
+        vi.stubGlobal("chrome", { runtime: {} });
+        const onError = vi.fn();
+        const onReconnecting = vi.fn();
+        const stop = watchPublicSettings(vi.fn(), onError, onReconnecting);
+
+        expect(onError).toHaveBeenCalledOnce();
+        expect(onReconnecting).not.toHaveBeenCalled();
+        stop();
+    });
+
+    it("recovers from a brief post-ready disconnect without reporting an error", async () => {
+        vi.useFakeTimers();
+        const first = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const second = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const connect = vi.fn()
+            .mockReturnValueOnce(first.port)
+            .mockReturnValueOnce(second.port);
+        vi.stubGlobal("chrome", { runtime: { connect } });
+        const onSettings = vi.fn();
+        const onError = vi.fn();
+        const onReconnecting = vi.fn();
+        const stop = watchPublicSettings(onSettings, onError, onReconnecting);
+
+        first.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        first.emitDisconnect();
+        expect(onReconnecting).toHaveBeenCalledOnce();
+        expect(onError).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(100);
+        second.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        await vi.advanceTimersByTimeAsync(1500);
+
+        expect(onSettings).toHaveBeenCalledTimes(2);
+        expect(onError).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+        stop();
+    });
+
+    it("reports an error after the grace period if a new port never delivers valid settings", async () => {
+        vi.useFakeTimers();
+        const first = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const second = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const connect = vi.fn()
+            .mockReturnValueOnce(first.port)
+            .mockReturnValueOnce(second.port);
+        vi.stubGlobal("chrome", { runtime: { connect } });
+        const onSettings = vi.fn();
+        const onError = vi.fn();
+        const onReconnecting = vi.fn();
+        const stop = watchPublicSettings(onSettings, onError, onReconnecting);
+
+        first.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        first.emitDisconnect();
+        await vi.advanceTimersByTimeAsync(100);
+        first.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        second.emitMessage({ type: "settings", settings: { defaultTab: "invalid" } });
+        await vi.advanceTimersByTimeAsync(1399);
+        expect(onError).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(onError).toHaveBeenCalledOnce();
+        expect(onReconnecting).toHaveBeenCalledOnce();
+        expect(onSettings).toHaveBeenCalledOnce();
+        expect(connect).toHaveBeenCalledTimes(2);
+        second.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        expect(onSettings).toHaveBeenCalledTimes(2);
+        stop();
+    });
+
+    it("does not extend the grace period across failed reconnect attempts", async () => {
+        vi.useFakeTimers();
+        const first = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const connect = vi.fn()
+            .mockReturnValueOnce(first.port)
+            .mockImplementation(() => {
+                throw new Error("Extension context invalidated");
+            });
+        vi.stubGlobal("chrome", { runtime: { connect } });
+        const onError = vi.fn();
+        const onReconnecting = vi.fn();
+        const stop = watchPublicSettings(vi.fn(), onError, onReconnecting);
+
+        first.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        first.emitDisconnect();
+        await vi.advanceTimersByTimeAsync(1499);
+        expect(connect).toHaveBeenCalledTimes(4);
+        expect(onError).not.toHaveBeenCalled();
+        expect(onReconnecting).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(onError).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(onError).toHaveBeenCalledOnce();
+        expect(onReconnecting).toHaveBeenCalledOnce();
+        stop();
+    });
+
+    it("starts a new grace period and resets backoff after a valid recovery", async () => {
+        vi.useFakeTimers();
+        const first = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const second = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const third = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const connect = vi.fn()
+            .mockReturnValueOnce(first.port)
+            .mockReturnValueOnce(undefined)
+            .mockReturnValueOnce(second.port)
+            .mockReturnValueOnce(third.port);
+        vi.stubGlobal("chrome", { runtime: { connect } });
+        const onError = vi.fn();
+        const onReconnecting = vi.fn();
+        const stop = watchPublicSettings(vi.fn(), onError, onReconnecting);
+
+        first.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        first.emitDisconnect();
+        await vi.advanceTimersByTimeAsync(300);
+        second.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        second.emitDisconnect();
+        expect(onReconnecting).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(99);
+        expect(connect).toHaveBeenCalledTimes(3);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(connect).toHaveBeenCalledTimes(4);
+        await vi.advanceTimersByTimeAsync(1399);
+        expect(onError).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(onError).toHaveBeenCalledOnce();
+        stop();
+    });
+
+    it("reports an explicit background read failure immediately during reconnection", async () => {
+        vi.useFakeTimers();
+        const first = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const second = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const connect = vi.fn()
+            .mockReturnValueOnce(first.port)
+            .mockReturnValueOnce(second.port);
+        vi.stubGlobal("chrome", { runtime: { connect } });
+        const onError = vi.fn();
+        const stop = watchPublicSettings(vi.fn(), onError, vi.fn());
+
+        first.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        first.emitDisconnect();
+        await vi.advanceTimersByTimeAsync(100);
+        second.emitMessage({ type: "error", message: "settings unavailable" });
+
+        expect(onError).toHaveBeenCalledOnce();
+        expect(onError).toHaveBeenLastCalledWith(expect.objectContaining({
+            message: "settings unavailable",
+        }));
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(onError).toHaveBeenCalledOnce();
+        stop();
+    });
+
+    it("cancels both reconnect and grace timers when unsubscribed", async () => {
+        vi.useFakeTimers();
+        const first = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);
+        const connect = vi.fn(() => first.port);
+        vi.stubGlobal("chrome", { runtime: { connect } });
+        const onSettings = vi.fn();
+        const onError = vi.fn();
+        const stop = watchPublicSettings(onSettings, onError, vi.fn());
+
+        first.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        first.emitDisconnect();
+        expect(vi.getTimerCount()).toBe(2);
+        stop();
+        expect(vi.getTimerCount()).toBe(0);
+        first.emitMessage({ type: "settings", settings: DEFAULT_PUBLIC_SETTINGS });
+        await vi.advanceTimersByTimeAsync(5000);
+
+        expect(connect).toHaveBeenCalledOnce();
+        expect(onSettings).toHaveBeenCalledOnce();
+        expect(onError).not.toHaveBeenCalled();
+    });
+
     it("cancels a scheduled reconnect when unsubscribed", async () => {
         vi.useFakeTimers();
         const first = createFakeRuntimePort(PUBLIC_SETTINGS_PORT);

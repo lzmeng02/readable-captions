@@ -1,10 +1,12 @@
 import {
     GENERATION_PROVIDER_VALUES,
+    getGenerationProvider,
     isGenerationProvider,
 } from "../generation/provider-catalog";
 import type {
     ExtensionSettings,
     GenerationModels,
+    GenerationReasoningEfforts,
     GenerationProvider,
     GenerationProviderProfile,
     GenerationProviderSettings,
@@ -15,25 +17,28 @@ import {
     DOWNLOAD_FORMAT_VALUES,
 } from "./types";
 
-function createEmptyProviderProfile(): GenerationProviderProfile {
+function createEmptyProviderProfile(provider: GenerationProvider): GenerationProviderProfile {
+    const { defaultReasoningEfforts } = getGenerationProvider(provider);
+
     return {
         apiKey: "",
         models: {
             overview: "",
             intensive: "",
         },
+        reasoningEfforts: { ...defaultReasoningEfforts },
     };
 }
 
 function createEmptyProviderSettings(): GenerationProviderSettings {
     return Object.fromEntries(
-        GENERATION_PROVIDER_VALUES.map((provider) => [provider, createEmptyProviderProfile()]),
+        GENERATION_PROVIDER_VALUES.map((provider) => [provider, createEmptyProviderProfile(provider)]),
     ) as GenerationProviderSettings;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
     defaultTab: "original",
-    generationEnabled: true,
+    generationEnabled: false,
     generationProvider: "deepseek",
     generationProviderSettings: createEmptyProviderSettings(),
     generationPromptTemplates: {
@@ -89,12 +94,23 @@ function normalizeGenerationModels(value: unknown): GenerationModels {
     };
 }
 
-function normalizeProviderProfile(value: unknown): GenerationProviderProfile {
+function normalizeReasoningEfforts(value: unknown, provider: GenerationProvider): GenerationReasoningEfforts {
+    const efforts = isRecord(value) ? value : {};
+    const { reasoningEfforts, defaultReasoningEfforts } = getGenerationProvider(provider);
+
+    return {
+        overview: pickEnum(efforts.overview, reasoningEfforts, defaultReasoningEfforts.overview),
+        intensive: pickEnum(efforts.intensive, reasoningEfforts, defaultReasoningEfforts.intensive),
+    };
+}
+
+function normalizeProviderProfile(value: unknown, provider: GenerationProvider): GenerationProviderProfile {
     const profile = isRecord(value) ? value : {};
 
     return {
         apiKey: pickTrimmedString(profile.apiKey),
         models: normalizeGenerationModels(profile.models),
+        reasoningEfforts: normalizeReasoningEfforts(profile.reasoningEfforts, provider),
     };
 }
 
@@ -104,7 +120,7 @@ function normalizeProviderSettings(value: unknown): GenerationProviderSettings {
     return Object.fromEntries(
         GENERATION_PROVIDER_VALUES.map((provider) => [
             provider,
-            normalizeProviderProfile(providerSettings[provider]),
+            normalizeProviderProfile(providerSettings[provider], provider),
         ]),
     ) as GenerationProviderSettings;
 }
@@ -125,6 +141,7 @@ function migrateLegacyProviderSettings(
 ): GenerationProviderSettings {
     const providerSettings = createEmptyProviderSettings();
     providerSettings[provider] = {
+        ...providerSettings[provider],
         apiKey: pickTrimmedString(raw.generationApiKey, pickString(raw.summaryApiKey)),
         models: migrateLegacyGenerationModels(raw),
     };

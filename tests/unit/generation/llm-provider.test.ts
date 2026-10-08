@@ -6,6 +6,22 @@ import { createFakeRuntimePort } from "../../helpers/runtime-port";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("runtime generation streams", () => {
+    it("preserves per-video focus on the content-to-background start message", () => {
+        const fake = createFakeRuntimePort();
+        vi.stubGlobal("chrome", { runtime: { connect: () => fake.port } });
+        const request = { ...generationRequest, focus: "部署成本和踩坑" };
+
+        streamGeneration({
+            request,
+            onToken: vi.fn(),
+            onDone: vi.fn(),
+            onError: vi.fn(),
+        });
+
+        expect(fake.postedMessages).toEqual([{ type: "start", request }]);
+        fake.emitMessage({ type: "done", text: "focused summary" });
+    });
+
     it("reconstructs partial snapshots from port deltas", () => {
         const fake = createFakeRuntimePort();
         vi.stubGlobal("chrome", { runtime: { connect: () => fake.port } });

@@ -42,6 +42,7 @@ export function createSettings(overrides: SettingsOverrides = {}): ExtensionSett
 
     return {
         ...DEFAULT_SETTINGS,
+        generationEnabled: true,
         ...overrides,
         generationProvider,
         generationProviderSettings,

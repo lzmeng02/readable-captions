@@ -88,6 +88,76 @@ beforeEach(() => {
 afterEach(() => document.body.replaceChildren());
 
 describe("Options live controls", () => {
+    it("explains external processing and costs before saving a new user's AI opt-in", async () => {
+        storageMocks.getSettings.mockResolvedValueOnce(DEFAULT_SETTINGS);
+        const app = await mountOptions();
+        const root = app.shadowRoot!;
+        const enabled = root.querySelector<HTMLInputElement>('input[name="generationEnabled"]')!;
+        const disclosure = root.querySelector(".generation-disclosure")!;
+
+        expect(enabled.checked).toBe(false);
+        expect(enabled.getAttribute("aria-describedby")).toBe(disclosure.id);
+        const visibleDisclosure = [...disclosure.children].filter((child) => child.tagName === "P")
+            .map((paragraph) => paragraph.textContent).join(" ");
+        for (const detail of ["完整字幕", "DeepSeek", "费用由你", "自动发起 AI 请求"]) {
+            expect(visibleDisclosure).toContain(detail);
+        }
+        expect(disclosure.querySelector("details")?.open).toBe(false);
+        for (const detail of ["完整字幕", "视频标题", "视频 URL", "source", "aid/cid", "DeepSeek", "补充要求", "提交的关注点", "编辑关注点不会发起请求", "当前面板会话", "自动发起 AI 请求", "费用由你", "无需 API Key"]) {
+            expect(disclosure.textContent).toContain(detail);
+        }
+        expect(disclosure.querySelector("a")?.getAttribute("href")).toBe("privacy.html");
+
+        change(enabled, true);
+        await settle(app);
+        expect(storageMocks.saveSettings).not.toHaveBeenCalled();
+        clickByText(root, "保存设置");
+        await settle(app);
+        expect(storageMocks.saveSettings).toHaveBeenCalledWith(
+            expect.objectContaining({ generationEnabled: true }),
+            "live-controls-write-revision-001",
+        );
+    });
+
+    it("uses keyboard-reachable navigation and labels every settings field", async () => {
+        const app = await mountOptions();
+        const root = app.shadowRoot!;
+        const navigation = [...root.querySelectorAll<HTMLButtonElement>("nav .nav-item")];
+        expect(navigation).toHaveLength(4);
+        for (const button of navigation) {
+            expect(button).toBeInstanceOf(HTMLButtonElement);
+            expect(button.type).toBe("button");
+            expect(button.tabIndex).toBe(0);
+            button.focus();
+            expect(root.activeElement).toBe(button);
+            button.click();
+            await settle(app);
+            expect(root.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+            expect(button.getAttribute("aria-current")).toBe("page");
+            for (const field of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input, textarea, select")) {
+                if (field.getAttribute("aria-labelledby")) {
+                    expect(root.getElementById(field.getAttribute("aria-labelledby")!)?.textContent?.trim()).toBeTruthy();
+                } else {
+                    expect(field.id).not.toBe("");
+                    expect(root.querySelector(`label[for="${field.id}"]`)?.textContent?.trim()).toBeTruthy();
+                }
+            }
+        }
+        expect(storageMocks.saveSettings).not.toHaveBeenCalled();
+    });
+
+    it("updates the processing disclosure when the selected provider changes", async () => {
+        const app = await mountOptions();
+        const root = app.shadowRoot!;
+        clickByText(root, "AI 生成");
+        await settle(app);
+        expect(root.querySelector(".generation-disclosure")?.textContent).toContain("当前所选的 DeepSeek");
+        root.querySelector<HTMLButtonElement>('[data-provider="openai"]')!.click();
+        await settle(app);
+        expect(root.querySelector(".generation-disclosure")?.textContent).toContain("当前所选的 OpenAI");
+        expect(root.querySelector(".generation-disclosure")?.textContent).toContain("仅发送给所选服务商的 API 用于认证");
+    });
+
     it("masks the selected API key after reset", async () => {
         storageMocks.getSettings.mockResolvedValueOnce({
             ...DEFAULT_SETTINGS,
@@ -211,7 +281,7 @@ describe("Options live controls", () => {
         clickByText(root, "恢复默认");
         await app.updateComplete;
         expect.soft(tab.value).toBe("original");
-        expect.soft(enabled.checked).toBe(true);
+        expect.soft(enabled.checked).toBe(false);
     });
 
     it("reset updates both export format selects", async () => {
@@ -248,7 +318,7 @@ describe("Options live controls", () => {
         await app.updateComplete;
         expect(storageMocks.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
             defaultTab: "original",
-            generationEnabled: true,
+            generationEnabled: false,
             copyFormat: "readable_text",
             downloadFormat: "txt",
         }), "live-controls-write-revision-001");

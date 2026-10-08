@@ -3,6 +3,7 @@ import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { live } from "lit/directives/live.js";
+import { sharedTheme } from "../ui/theme";
 import { GENERATION_PROVIDERS, getGenerationProvider } from "../generation/provider-catalog";
 import { DEFAULT_SETTINGS, mergeSettings } from "../settings/defaults";
 import {
@@ -12,7 +13,24 @@ import {
     watchSettings,
     type SettingsWatchMetadata,
 } from "../settings/storage";
-import type { ExtensionSettings, GenerationModels, GenerationProvider } from "../settings/types";
+import type {
+    ExtensionSettings,
+    GenerationModels,
+    GenerationProvider,
+    GenerationReasoningEffort,
+    GenerationReasoningEfforts,
+} from "../settings/types";
+
+const REASONING_EFFORT_LABELS: Record<GenerationReasoningEffort, string> = {
+    default: "模型默认",
+    none: "关闭（最快）",
+    minimal: "极低",
+    low: "低",
+    medium: "中",
+    high: "高",
+    xhigh: "很高",
+    max: "最高（最慢）",
+};
 
 type TabId = "general" | "generation" | "export" | "about";
 type OptionsPhase = "loading" | "ready" | "saving" | "error";
@@ -22,37 +40,43 @@ const MAX_RETAINED_SAVE_ACKNOWLEDGEMENTS = 8;
 
 @customElement("rc-options-app")
 export class ReadableCaptionsOptionsApp extends LitElement {
-    static styles = css`
+    static styles = [sharedTheme, css`
         :host {
             display: block;
             min-height: 100vh;
-            background: #f4f5f7;
-            color: #18191c;
+            background: var(--rc-surface-muted);
+            color: var(--rc-text);
             font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-            --primary: #00aeec;
-            --primary-hover: #008ac5;
-            --primary-bg: #eaf7ff;
-            --border: #e3e5e7;
-            --bg-card: #ffffff;
-            --bg-input: #f4f5f7;
-            --text-primary: #18191c;
-            --text-secondary: #61666d;
-            --text-hint: #9499a0;
-            --success: #43a047;
-            --error: #e53935;
-            --warning: #ff8a65;
+            --primary: var(--rc-accent);
+            --primary-hover: var(--rc-accent-strong);
+            --primary-bg: var(--rc-accent-soft);
+            --border: var(--rc-line);
+            --bg-card: var(--rc-surface);
+            --bg-input: var(--rc-surface-muted);
+            --text-primary: var(--rc-text);
+            --text-secondary: var(--rc-muted);
+            --text-hint: var(--rc-muted);
+            --success: #287c47;
+            --error: #c73535;
+            --warning: #9b6400;
         }
 
         * { box-sizing: border-box; }
+        button, input, select, textarea { font: inherit; }
+        button:disabled { cursor: not-allowed; }
+        button:focus-visible, a:focus-visible, summary:focus-visible {
+            outline: 2px solid var(--primary-hover);
+            outline-offset: 3px;
+        }
 
         /* ===== Header ===== */
         .header {
             background: var(--bg-card);
-            height: 64px;
+            min-height: 64px;
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 0 32px;
+            padding: 12px 32px;
             box-shadow: 0 1px 0 var(--border);
             position: sticky;
             top: 0;
@@ -66,16 +90,9 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         }
 
         .header-logo {
-            width: 28px;
-            height: 28px;
-            background: var(--primary);
-            border-radius: 6px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
-            font-weight: 700;
-            font-size: 14px;
+            width: 32px;
+            height: 32px;
+            display: block;
         }
 
         .header h1 {
@@ -95,36 +112,40 @@ export class ReadableCaptionsOptionsApp extends LitElement {
 
         /* ===== Layout ===== */
         .container {
-            max-width: 960px;
-            margin: 32px auto;
+            max-width: 1040px;
+            margin: 28px auto 48px;
             display: flex;
-            gap: 24px;
+            gap: 20px;
             padding: 0 24px;
         }
 
         /* ===== Sidebar ===== */
         .sidebar {
-            width: 200px;
+            width: 180px;
             flex-shrink: 0;
             background: var(--bg-card);
             border-radius: 8px;
-            padding: 8px 0;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.04);
+            padding: 8px;
+            border: 1px solid var(--border);
             align-self: flex-start;
             position: sticky;
-            top: 88px;
+            top: 92px;
         }
 
         .nav-item {
             display: flex;
+            width: 100%;
             align-items: center;
             gap: 10px;
-            padding: 11px 20px;
+            padding: 12px 14px;
             font-size: 14px;
             color: var(--text-secondary);
             cursor: pointer;
-            transition: all 0.15s;
-            border-left: 3px solid transparent;
+            transition: background 0.15s, color 0.15s;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            text-align: left;
             user-select: none;
         }
 
@@ -134,10 +155,9 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         }
 
         .nav-item.active {
-            color: var(--primary);
-            font-weight: 500;
+            color: var(--primary-hover);
+            font-weight: 600;
             background: var(--primary-bg);
-            border-left-color: var(--primary);
         }
 
         .nav-icon {
@@ -149,10 +169,11 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         /* ===== Content ===== */
         .content {
             flex: 1;
+            min-width: 0;
             background: var(--bg-card);
             border-radius: 8px;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.04);
-            padding: 32px;
+            border: 1px solid var(--border);
+            padding: 28px;
             min-height: 480px;
         }
 
@@ -166,8 +187,8 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .section-desc {
             font-size: 13px;
             color: var(--text-hint);
-            margin: 0 0 28px 0;
-            line-height: 1.5;
+            margin: 0 0 24px 0;
+            line-height: 1.6;
         }
 
         /* ===== Form ===== */
@@ -190,9 +211,33 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         }
 
         .form-group {
-            margin-bottom: 24px;
-            max-width: 520px;
+            margin-bottom: 20px;
+            min-width: 0;
         }
+        .form-group:last-child { margin-bottom: 0; }
+
+        .settings-group {
+            margin: 24px 0 0;
+            padding: 20px;
+            border: 1px solid var(--border);
+            border-radius: var(--rc-radius);
+        }
+        .group-title {
+            margin: 0 0 16px;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+        .group-desc { margin: -8px 0 16px; }
+        .models-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 16px;
+        }
+        .models-grid .form-group { margin-bottom: 0; }
+        .reasoning-grid { margin-top: 20px; }
+        .credential-status { font-size: 12px; color: var(--warning); }
+        .credential-status.configured { color: var(--success); }
 
         .form-group label {
             display: block;
@@ -249,7 +294,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         textarea.form-control {
             resize: vertical;
             min-height: 80px;
-            line-height: 1.5;
+            line-height: 1.7;
         }
 
         .hint {
@@ -265,12 +310,33 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         }
         .hint a:hover { text-decoration: underline; }
 
+        .generation-disclosure {
+            margin: 16px 0 0;
+            padding: 12px 14px;
+            background: var(--bg-input);
+            border-radius: 6px;
+            font-size: 13px;
+            line-height: 1.6;
+            color: var(--text-secondary);
+        }
+
+        .generation-disclosure p { margin: 0 0 6px; }
+        .generation-disclosure p:last-child { margin-bottom: 0; }
+        .generation-disclosure a { color: var(--primary-hover); }
+        .generation-disclosure details { margin-top: 8px; }
+        .generation-disclosure summary {
+            width: fit-content;
+            color: var(--primary-hover);
+            cursor: pointer;
+        }
+        .generation-disclosure details[open] summary { margin-bottom: 8px; }
+
         /* ===== Toggle Switch ===== */
         .toggle-row {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 14px 0;
+            padding: 4px 0;
             border-bottom: 1px solid #f0f1f3;
         }
 
@@ -291,6 +357,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             font-size: 12px;
             color: var(--text-hint);
             margin: 0;
+            line-height: 1.6;
         }
 
         .toggle-switch {
@@ -332,6 +399,11 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .toggle-switch input:checked + .toggle-slider {
             background: var(--primary);
         }
+        .toggle-switch input:focus-visible + .toggle-slider {
+            outline: 2px solid var(--primary-hover);
+            outline-offset: 3px;
+        }
+        .toggle-switch input:disabled + .toggle-slider { opacity: 0.5; cursor: not-allowed; }
 
         .toggle-switch input:checked + .toggle-slider::before {
             transform: translateX(18px);
@@ -368,12 +440,13 @@ export class ReadableCaptionsOptionsApp extends LitElement {
 
         /* ===== Footer ===== */
         .footer-actions {
-            margin-top: 36px;
+            margin-top: 28px;
             padding-top: 20px;
             border-top: 1px solid var(--border);
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
-            gap: 16px;
+            gap: 12px;
         }
 
         .btn {
@@ -388,10 +461,10 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         }
 
         .btn-primary {
-            background: var(--primary);
+            background: var(--primary-hover);
             color: white;
         }
-        .btn-primary:hover { background: var(--primary-hover); }
+        .btn-primary:hover { background: #006589; }
         .btn-primary:disabled { background: #c9ccd0; cursor: not-allowed; }
 
         .btn-ghost {
@@ -419,14 +492,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .about-logo {
             width: 64px;
             height: 64px;
-            background: var(--primary);
-            border-radius: 16px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
-            font-weight: 700;
-            font-size: 28px;
+            display: inline-block;
             margin-bottom: 16px;
         }
 
@@ -445,7 +511,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .about-badge {
             display: inline-block;
             background: var(--primary-bg);
-            color: var(--primary);
+            color: var(--primary-hover);
             font-size: 12px;
             font-weight: 500;
             padding: 4px 12px;
@@ -467,6 +533,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             border-bottom: 1px solid #f0f1f3;
             font-size: 14px;
             color: var(--text-secondary);
+            gap: 16px;
         }
 
         .about-link-row:last-child { border-bottom: none; }
@@ -474,6 +541,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .about-link-value {
             color: var(--text-hint);
             font-size: 13px;
+            text-align: right;
         }
 
         /* ===== Divider ===== */
@@ -481,14 +549,14 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             height: 1px;
             background: #f0f1f3;
             margin: 28px 0;
-            max-width: 520px;
         }
 
         /* ===== Provider Badges ===== */
         .provider-badges {
             display: flex;
+            flex-wrap: wrap;
             gap: 8px;
-            margin-bottom: 20px;
+            margin-bottom: 0;
         }
 
         .provider-badge {
@@ -512,7 +580,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .provider-badge.active {
             border-color: var(--primary);
             background: var(--primary-bg);
-            color: var(--primary);
+            color: var(--primary-hover);
         }
 
         /* ===== Warning Banner ===== */
@@ -528,7 +596,6 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             font-size: 13px;
             color: #795548;
             line-height: 1.5;
-            max-width: 520px;
         }
 
         .warning-banner svg { flex-shrink: 0; margin-top: 1px; }
@@ -543,7 +610,35 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             gap: 8px;
             margin-top: 12px;
         }
-    `;
+
+        @media (max-width: 720px) {
+            .header { padding: 12px 20px; position: static; }
+            .container { display: block; padding: 0 16px; margin-top: 16px; }
+            .sidebar {
+                display: grid;
+                grid-template-columns: repeat(4, minmax(0, 1fr));
+                width: 100%;
+                position: static;
+                margin-bottom: 16px;
+                padding: 4px;
+            }
+            .nav-item { justify-content: center; padding: 11px 4px; font-size: 13px; }
+            .nav-icon { display: none; }
+            .content { padding: 24px; min-height: 0; }
+        }
+        @media (max-width: 480px) {
+            .header { padding: 12px 16px; }
+            .container { padding: 0 12px; }
+            .content { padding: 20px 16px; }
+            .settings-group { padding: 16px; }
+            .models-grid { grid-template-columns: 1fr; }
+            .btn { padding: 9px 20px; }
+            .status-msg { flex-basis: 100%; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before { transition: none !important; }
+        }
+    `];
 
     @state() private phase: OptionsPhase = "loading";
     @state() private draft: ExtensionSettings | null = null;
@@ -754,6 +849,55 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         this.clearStatus();
     };
 
+    private handleReasoningEffortChange = (task: keyof GenerationReasoningEfforts, event: Event): void => {
+        const field = event.currentTarget as HTMLSelectElement;
+        const draft = this.draft;
+        const value = field.value as GenerationReasoningEffort;
+        const allowed = draft ? getGenerationProvider(draft.generationProvider).reasoningEfforts : [];
+        if (this.phase !== "ready" || !draft || !allowed.includes(value)) {
+            if (draft) {
+                field.value = draft.generationProviderSettings[draft.generationProvider].reasoningEfforts[task];
+            }
+            return;
+        }
+        const provider = draft.generationProvider;
+        const selectedProfile = draft.generationProviderSettings[provider];
+
+        this.draft = {
+            ...draft,
+            generationProviderSettings: {
+                ...draft.generationProviderSettings,
+                [provider]: {
+                    ...selectedProfile,
+                    reasoningEfforts: {
+                        ...selectedProfile.reasoningEfforts,
+                        [task]: value,
+                    },
+                },
+            },
+        };
+        this.clearStatus();
+    };
+
+    private renderReasoningEffortSelect(task: keyof GenerationReasoningEfforts, label: string) {
+        const settings = this.draft;
+        if (!settings) return html``;
+        const provider = getGenerationProvider(settings.generationProvider);
+        const value = settings.generationProviderSettings[settings.generationProvider].reasoningEfforts[task];
+        const id = `${task}-reasoning-effort-${settings.generationProvider}`;
+
+        return html`
+            <div class="form-group">
+                <label for=${id}>${label}</label>
+                <select id=${id} class="form-control" data-reasoning-task=${task} .value=${live(value)} @change=${(event: Event) => this.handleReasoningEffortChange(task, event)}>
+                    ${provider.reasoningEfforts.map((effort) => html`
+                        <option value=${effort} ?selected=${effort === value}>${REASONING_EFFORT_LABELS[effort]}${effort === provider.defaultReasoningEfforts[task] && effort !== "default" ? "（默认）" : ""}</option>
+                    `)}
+                </select>
+            </div>
+        `;
+    }
+
     private handleGenerationPromptTemplateChange = (
         task: keyof ExtensionSettings["generationPromptTemplates"],
         event: Event,
@@ -885,6 +1029,26 @@ export class ReadableCaptionsOptionsApp extends LitElement {
     }
 
     // ===== Render Tabs =====
+    private renderGenerationDisclosure() {
+        const settings = this.draft;
+        if (!settings) return html``;
+        const provider = getGenerationProvider(settings.generationProvider);
+
+        return html`
+            <div class="generation-disclosure" id="generation-disclosure">
+                <p>AI 会将完整字幕、视频信息和补充要求发送给当前所选的 ${provider.label}。扩展免费；AI API 费用由你向服务商支付。</p>
+                <p>启用并保存后生效。若默认标签页为总结或阅读稿，打开支持且有字幕的视频会自动发起 AI 请求。</p>
+                <details>
+                    <summary>数据使用与隐私说明</summary>
+                    <p>总结、阅读稿和 Markdown Note 发送的视频信息包括视频标题、视频 URL、字幕来源（source）及可用的视频 / 分 P 标识（aid/cid）。按关注点总结还会发送你在面板中提交的关注点。</p>
+                    <p>编辑关注点不会发起请求；点击总结按钮后才提交。关注点仅保留在当前面板会话，切换视频或成功切换字幕语言后清空。</p>
+                    <p>API Key 保存在浏览器本地，仅发送给所选服务商的 API 用于认证。</p>
+                    <p>查看、复制和下载原文字幕无需 API Key，也不会向 AI 服务商发送字幕。<a href="privacy.html" target="_blank" rel="noopener noreferrer">隐私政策</a></p>
+                </details>
+            </div>
+        `;
+    }
+
     private renderGeneral() {
         const settings = this.draft;
         if (!settings) return html``;
@@ -893,11 +1057,11 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             <p class="section-desc">控制面板的默认行为和显示偏好。</p>
 
             <div class="form-group">
-                <label>默认标签页</label>
-                <select class="form-control" name="defaultTab" .value=${settings.defaultTab} @change=${this.handleFieldChange}>
+                <label for="default-tab">默认标签页</label>
+                <select id="default-tab" class="form-control" name="defaultTab" .value=${settings.defaultTab} @change=${this.handleFieldChange}>
                     <option value="original">原文</option>
-                    <option value="intensive">精读</option>
-                    <option value="overview">总览</option>
+                    <option value="intensive">阅读稿</option>
+                    <option value="overview">总结</option>
                 </select>
                 <p class="hint">打开视频时，面板默认展示的视图。</p>
             </div>
@@ -906,14 +1070,15 @@ export class ReadableCaptionsOptionsApp extends LitElement {
 
             <div class="toggle-row">
                 <div class="toggle-info">
-                    <p class="toggle-title">AI 生成</p>
-                    <p class="toggle-desc">用于总览、精读和 Markdown Note 生成。关闭后仍可查看原文字幕。</p>
+                    <p class="toggle-title" id="generation-enabled-label">启用 AI 生成</p>
+                    <p class="toggle-desc">使用自己的 API Key 生成总结和阅读稿。关闭后仍可阅读、复制和下载原文。</p>
                 </div>
                 <label class="toggle-switch">
-                    <input type="checkbox" name="generationEnabled" .checked=${settings.generationEnabled} @change=${this.handleFieldChange} />
+                    <input type="checkbox" name="generationEnabled" aria-labelledby="generation-enabled-label" aria-describedby="generation-disclosure" .checked=${settings.generationEnabled} @change=${this.handleFieldChange} />
                     <span class="toggle-slider"></span>
                 </label>
             </div>
+            ${this.renderGenerationDisclosure()}
         `;
     }
 
@@ -925,35 +1090,39 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         const isApiKeySet = selectedProfile.apiKey.trim().length > 0;
 
         return html`
-            <h2 class="section-title">AI 生成引擎</h2>
-            <p class="section-desc">配置大语言模型以生成总览、精读稿和 Markdown Note。密钥仅存储在浏览器本地。</p>
+            <h2 class="section-title">AI 生成</h2>
+            <p class="section-desc">连接你的服务商，设置模型与长期阅读偏好。AI 生成开关位于通用设置。</p>
 
-            <div class="form-group">
-                <label>模型提供商</label>
-                <div class="provider-badges">
-                    ${GENERATION_PROVIDERS.map((provider) => html`
-                        <button
-                            type="button"
-                            class="provider-badge ${settings.generationProvider === provider.id ? 'active' : ''}"
-                            data-provider=${provider.id}
-                            @click=${() => this.setProvider(provider.id)}
-                        >
-                            ${provider.label}
-                        </button>
-                    `)}
+            ${this.renderGenerationDisclosure()}
+
+            <section class="settings-group" aria-labelledby="provider-heading">
+                <h3 class="group-title" id="provider-heading">服务商与凭据</h3>
+                <div class="form-group">
+                    <div class="provider-badges" role="group" aria-label="模型提供商">
+                        ${GENERATION_PROVIDERS.map((provider) => html`
+                            <button
+                                type="button"
+                                class="provider-badge ${settings.generationProvider === provider.id ? 'active' : ''}"
+                                data-provider=${provider.id}
+                                aria-pressed=${settings.generationProvider === provider.id}
+                                @click=${() => this.setProvider(provider.id)}
+                            >
+                                ${provider.label}
+                            </button>
+                        `)}
+                    </div>
                 </div>
-                <p class="hint">${selectedProvider.modelHelpText}</p>
-            </div>
 
             ${keyed(settings.generationProvider, html`
             <div class="form-group">
                 <div class="form-label-row">
-                    <label>API Key</label>
-                    ${isApiKeySet ? html`<span style="font-size: 12px; color: var(--success);">● 已配置</span>` : html`<span style="font-size: 12px; color: var(--warning);">○ 未配置</span>`}
+                    <label for=${`generation-api-key-${settings.generationProvider}`}>API Key</label>
+                    <span class="credential-status ${isApiKeySet ? "configured" : ""}">${isApiKeySet ? "已配置" : "未配置"}</span>
                 </div>
                 <div class="api-key-wrapper">
                     <input
                         class="form-control api-key-input ${this.showApiKey ? "" : "masked"}"
+                        id=${`generation-api-key-${settings.generationProvider}`}
                         type="text"
                         name=${`generationApiKey-${settings.generationProvider}`}
                         data-setting="generationApiKey"
@@ -964,7 +1133,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                         @input=${this.handleGenerationApiKeyChange}
                         placeholder="sk-..."
                     />
-                    <button type="button" class="toggle-visibility-btn" @click=${this.toggleApiKeyVisibility} title="${this.showApiKey ? '隐藏' : '显示'}">
+                    <button type="button" class="toggle-visibility-btn" @click=${this.toggleApiKeyVisibility} title="${this.showApiKey ? '隐藏' : '显示'}" aria-label=${this.showApiKey ? "隐藏 API Key" : "显示 API Key"} aria-pressed=${this.showApiKey}>
                         ${this.showApiKey
                 ? html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`
                 : html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`
@@ -972,36 +1141,47 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                     </button>
                 </div>
                 <p class="hint">
-                    前往 <a href=${selectedProvider.apiKeyHelpUrl} target="_blank">${selectedProvider.label} Platform</a> 获取 API Key。
+                    仅保存在浏览器本地，用于所选服务商认证。
+                    <a href=${selectedProvider.apiKeyHelpUrl} target="_blank" rel="noopener noreferrer">获取 ${selectedProvider.label} API Key</a>
                 </p>
             </div>
-
-            <div class="form-group">
-                <label>总览模型</label>
-                <input class="form-control" type="text" data-task="overview" .value=${live(selectedProfile.models.overview)} @input=${(event: Event) => this.handleGenerationModelChange("overview", event)} placeholder=${selectedProvider.modelPlaceholder} />
-                <p class="hint">用于生成 overview 总览。${selectedProvider.modelHelpText}</p>
+            <div class="models-grid">
+                <div class="form-group">
+                    <label for=${`overview-model-${settings.generationProvider}`}>总结模型</label>
+                    <input id=${`overview-model-${settings.generationProvider}`} class="form-control" type="text" data-task="overview" .value=${live(selectedProfile.models.overview)} @input=${(event: Event) => this.handleGenerationModelChange("overview", event)} placeholder=${selectedProvider.modelPlaceholder} />
+                    <p class="hint">用于普通总结与按关注点总结。</p>
+                </div>
+                <div class="form-group">
+                    <label for=${`intensive-model-${settings.generationProvider}`}>阅读稿模型</label>
+                    <input id=${`intensive-model-${settings.generationProvider}`} class="form-control" type="text" data-task="intensive" .value=${live(selectedProfile.models.intensive)} @input=${(event: Event) => this.handleGenerationModelChange("intensive", event)} placeholder=${selectedProvider.modelPlaceholder} />
+                    <p class="hint">用于阅读稿和 Markdown Note。</p>
+                </div>
             </div>
-
-            <div class="form-group">
-                <label>精读模型</label>
-                <input class="form-control" type="text" data-task="intensive" .value=${live(selectedProfile.models.intensive)} @input=${(event: Event) => this.handleGenerationModelChange("intensive", event)} placeholder=${selectedProvider.modelPlaceholder} />
-                <p class="hint">用于生成 intensive 精读稿。Markdown Note 暂时跟随精读模型。</p>
+            <p class="hint">${selectedProvider.modelHelpText}</p>
+            <div class="models-grid reasoning-grid">
+                ${this.renderReasoningEffortSelect("overview", "总结思考深度")}
+                ${this.renderReasoningEffortSelect("intensive", "阅读稿思考深度")}
             </div>
+            <p class="hint">思考越深，开始输出前等待越久；关闭或调低后出字更快。${selectedProvider.reasoningEfforts.includes("default")
+                ? "不同模型支持的档位不同，选了模型不支持的档位会导致请求被拒绝；不确定时保留“模型默认”。"
+                : ""}</p>
             `)}
+            </section>
 
-            <div class="section-divider"></div>
+            <section class="settings-group" aria-labelledby="preferences-heading">
+                <h3 class="group-title" id="preferences-heading">长期阅读偏好</h3>
+                <p class="hint group-desc">可选，保存后应用于每个视频。只针对当前视频的关键词或问题，在面板中填写即可。</p>
+                <div class="form-group">
+                    <label for="overview-preference">总结偏好（长期）</label>
+                    <textarea id="overview-preference" class="form-control" .value=${settings.generationPromptTemplates.overview} @input=${(event: Event) => this.handleGenerationPromptTemplateChange("overview", event)} placeholder="例如：用简洁中文，保留重要限制和反例。" rows="3"></textarea>
+                </div>
 
-            <div class="form-group">
-                <label>总览 Prompt 模板</label>
-                <textarea class="form-control" .value=${settings.generationPromptTemplates.overview} @input=${(event: Event) => this.handleGenerationPromptTemplateChange("overview", event)} placeholder="例如：优先提取判断、结论、是否值得看原视频。" rows="4"></textarea>
-                <p class="hint">作为补充指令附加到 overview 总览生成中。</p>
-            </div>
-
-            <div class="form-group">
-                <label>精读 Prompt 模板</label>
-                <textarea class="form-control" .value=${settings.generationPromptTemplates.intensive} @input=${(event: Event) => this.handleGenerationPromptTemplateChange("intensive", event)} placeholder="例如：保留论证链、关键例子和可复用方法。" rows="4"></textarea>
-                <p class="hint">作为补充指令附加到 intensive 精读生成中。Markdown Note 暂时跟随精读 Prompt。</p>
-            </div>
+                <div class="form-group">
+                    <label for="intensive-preference">阅读稿偏好（长期）</label>
+                    <textarea id="intensive-preference" class="form-control" .value=${settings.generationPromptTemplates.intensive} @input=${(event: Event) => this.handleGenerationPromptTemplateChange("intensive", event)} placeholder="例如：保留完整推导、操作步骤和关键例子。" rows="3"></textarea>
+                    <p class="hint">去掉口水话，保留过程与细节。补充要求同时用于 Markdown Note。</p>
+                </div>
+            </section>
         `;
     }
 
@@ -1013,8 +1193,8 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             <p class="section-desc">配置面板标题栏复制或下载原字幕时使用的默认格式。Markdown Note 使用独立导出动作。</p>
 
             <div class="form-group">
-                <label>复制格式</label>
-                <select class="form-control" name="copyFormat" .value=${settings.copyFormat} @change=${this.handleFieldChange}>
+                <label for="copy-format">复制格式</label>
+                <select id="copy-format" class="form-control" name="copyFormat" .value=${settings.copyFormat} @change=${this.handleFieldChange}>
                     <option value="readable_text">纯文本（适合阅读）</option>
                     <option value="timestamped_text">带时间戳的文本</option>
                 </select>
@@ -1022,8 +1202,8 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             </div>
             
             <div class="form-group">
-                <label>下载格式</label>
-                <select class="form-control" name="downloadFormat" .value=${settings.downloadFormat} @change=${this.handleFieldChange}>
+                <label for="download-format">下载格式</label>
+                <select id="download-format" class="form-control" name="downloadFormat" .value=${settings.downloadFormat} @change=${this.handleFieldChange}>
                     <option value="txt">TXT 纯文本</option>
                     <option value="srt">SRT 字幕文件</option>
                 </select>
@@ -1035,7 +1215,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
     private renderAbout() {
         return html`
             <div class="about-hero">
-                <div class="about-logo">RC</div>
+                <img class="about-logo" src="icons/icon128.png" alt="" width="64" height="64" />
                 <h2 class="about-name">可读字幕 Readable Captions</h2>
                 <p class="about-tagline">帮你判断长视频要不要看，并带走关键信息。</p>
                 <span class="about-badge">v0.1.0 · Beta</span>
@@ -1048,15 +1228,15 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                 </div>
                 <div class="about-link-row">
                     <span>字幕来源</span>
-                    <span class="about-link-value">人工 CC / AI 自动转写</span>
+                    <span class="about-link-value">Bilibili 提供的可用字幕</span>
                 </div>
                 <div class="about-link-row">
-                    <span>技术栈</span>
-                    <span class="about-link-value">TypeScript · Lit · Vite · Manifest V3</span>
+                    <span>费用</span>
+                    <span class="about-link-value">扩展免费 · AI API 按服务商计费</span>
                 </div>
                 <div class="about-link-row">
                     <span>AI 生成</span>
-                    <span class="about-link-value">总览 / 精读 / Markdown Note</span>
+                    <span class="about-link-value">总结 / 阅读稿 / Markdown Note</span>
                 </div>
             </div>
         `;
@@ -1075,27 +1255,27 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         return html`
             <div class="header">
                 <div class="header-left">
-                    <div class="header-logo">RC</div>
+                    <img class="header-logo" src="icons/icon48.png" alt="" width="32" height="32" />
                     <h1>可读字幕 设置</h1>
                 </div>
                 <span class="header-version">v0.1.0</span>
             </div>
 
             <div class="container">
-                <div class="sidebar">
-                    <div class="nav-item ${this.currentTab === "general" ? "active" : ""}" @click=${() => this.currentTab = "general"}>
+                <nav class="sidebar" aria-label="设置分类">
+                    <button type="button" class="nav-item ${this.currentTab === "general" ? "active" : ""}" aria-current=${this.currentTab === "general" ? "page" : "false"} @click=${() => this.currentTab = "general"}>
                         ${this.iconGeneral()}通用设置
-                    </div>
-                    <div class="nav-item ${this.currentTab === "generation" ? "active" : ""}" @click=${() => this.currentTab = "generation"}>
+                    </button>
+                    <button type="button" class="nav-item ${this.currentTab === "generation" ? "active" : ""}" aria-current=${this.currentTab === "generation" ? "page" : "false"} @click=${() => this.currentTab = "generation"}>
                         ${this.iconGeneration()}AI 生成
-                    </div>
-                    <div class="nav-item ${this.currentTab === "export" ? "active" : ""}" @click=${() => this.currentTab = "export"}>
+                    </button>
+                    <button type="button" class="nav-item ${this.currentTab === "export" ? "active" : ""}" aria-current=${this.currentTab === "export" ? "page" : "false"} @click=${() => this.currentTab = "export"}>
                         ${this.iconExport()}导出偏好
-                    </div>
-                    <div class="nav-item ${this.currentTab === "about" ? "active" : ""}" @click=${() => this.currentTab = "about"}>
+                    </button>
+                    <button type="button" class="nav-item ${this.currentTab === "about" ? "active" : ""}" aria-current=${this.currentTab === "about" ? "page" : "false"} @click=${() => this.currentTab = "about"}>
                         ${this.iconAbout()}关于
-                    </div>
-                </div>
+                    </button>
+                </nav>
 
                 <div class="content">
                     ${this.currentTab === "about" ? this.renderAbout() : html`
@@ -1143,7 +1323,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                                 >
                                     恢复默认
                                 </button>
-                                <span class="status-msg ${this.statusTone} ${this.statusTone !== 'idle' ? 'visible' : ''}">
+                                <span role="status" class="status-msg ${this.statusTone} ${this.statusTone !== 'idle' ? 'visible' : ''}">
                                     ${this.statusMessage}
                                 </span>
                             </div>

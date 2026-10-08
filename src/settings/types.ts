@@ -1,6 +1,6 @@
-import type { GenerationProvider } from "../generation/provider-catalog";
+import type { GenerationProvider, GenerationReasoningEffort } from "../generation/provider-catalog";
 
-export type { GenerationProvider } from "../generation/provider-catalog";
+export type { GenerationProvider, GenerationReasoningEffort } from "../generation/provider-catalog";
 
 export const DEFAULT_TAB_VALUES = ["original", "intensive", "overview"] as const;
 export const COPY_FORMAT_VALUES = ["readable_text", "timestamped_text"] as const;
@@ -20,9 +20,15 @@ export type GenerationPromptTemplates = {
     intensive: string;
 };
 
+export type GenerationReasoningEfforts = {
+    overview: GenerationReasoningEffort;
+    intensive: GenerationReasoningEffort;
+};
+
 export type GenerationProviderProfile = {
     apiKey: string;
     models: GenerationModels;
+    reasoningEfforts: GenerationReasoningEfforts;
 };
 
 export type GenerationProviderSettings = Record<GenerationProvider, GenerationProviderProfile>;

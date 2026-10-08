@@ -6,7 +6,7 @@
 
 仓库使用 npm，并提交 `package-lock.json`（lockfile v3）。不要混用 pnpm、Yarn 或生成第二份 lockfile。
 
-仓库尚未通过 `engines` 或 `.nvmrc` 固定 Node；当前锁定的 Vite 7.3.1 要求 Node `^20.19.0 || >=22.12.0`。在干净 checkout 中安装：
+仓库尚未通过 `engines` 或 `.nvmrc` 固定 Node；当前锁定的 Vite 7.3.6 要求 Node `^20.19.0 || >=22.12.0`。在干净 checkout 中安装：
 
 ```bash
 npm ci
@@ -23,6 +23,7 @@ npm ci
 | `npm run test:watch` | 启动 Vitest watch | 本地迭代；交付时仍运行一次非 watch suite |
 | `npm exec tsc -- --noEmit --pretty false` | 独立 strict typecheck | TypeScript 无诊断，不生成文件 |
 | `npm run build` | strict `tsc` → content build → background build → options build → copy manifest | `src/` 类型检查通过，三个 bundle 与完整 `dist/` 能生成 |
+| `npm run package` | 完整 build 后按允许清单创建 ZIP 和 SHA-256 校验文件 | `packages/readable-captions-<version>.zip` 根目录入口完整，不包含源码、fixture、依赖或额外文件 |
 | `npm run dev` | 完整 build 一次，再以 development mode watch content | 初始五个 artifact 完整；后续 content rebuild 保留 sibling artifact |
 | `git diff --check` | 检查 patch whitespace | 没有 whitespace error |
 
@@ -38,7 +39,7 @@ npm ci
 | `tests/unit/background/` | settings boundary、request replacement/cancel/disconnect、request-scoped keepalive |
 | `tests/unit/panel/` | frame scheduler、suffix-only title extraction 与导出 helper 失败清理 |
 | `tests/unit/settings/` | canonical provider profiles、legacy migration/storage、public projection/validation 与 public-client error contract |
-| `tests/dom/panel/` | panel lifecycle/实例隔离、settings readiness、语言 transaction、导出反馈、控制语义、可见 task frame coalescing |
+| `tests/dom/panel/` | panel lifecycle/实例隔离、settings readiness、语言 transaction、导出反馈、关注点折叠/焦点、Markdown 净化与时间戳按钮、可见 task frame coalescing |
 | `tests/dom/options/` | provider profile 隔离、load/save/conflict 状态机、reset/save 后 live `.value`/`.checked` |
 | `tests/integration/` | development/production Vite output 清理语义与 dev script 顺序 |
 
@@ -53,7 +54,7 @@ npm test -- tests/integration/dev-output.test.ts
 
 ### Build 与 dev watch
 
-Production content build 使用 `emptyOutDir: true`；background/options 追加，最后复制 manifest。`npm run dev` 先执行同一套完整 production build，再运行 `vite build --watch --mode development`。development content rebuild 使用 `emptyOutDir: false`，不会删除 `background.js`、`options.html`、`options.js` 或 `manifest.json`。
+Production content build 使用 `emptyOutDir: true`；background/options 追加，最后复制 manifest 和 `static/` 内的隐私政策、第三方许可证及图标。`npm run dev` 先执行同一套完整 production build，再运行 `vite build --watch --mode development`。development content rebuild 使用 `emptyOutDir: false`，不会删除 sibling 入口、隐私政策、许可证或图标。修改 static 文件后需重新 build。升级浏览器运行时依赖时，同步 `static/THIRD_PARTY_NOTICES.txt` 中的版本、版权声明及许可证全文。
 
 Watcher 仍只观察/rebuild content：改动 background、options、manifest 或对应 config 后，停止并重新运行 `npm run dev`，或单独运行 `npm run build`。不要在自动化中留下常驻 watcher。
 
@@ -113,9 +114,11 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 | 语言快速切换被旧响应覆盖、失败不回滚 | subtitle request id/controller、controlled select、active-session callback | `tests/dom/panel/mount.test.ts` |
 | partial SSE 被当成功、文本重复或 worker 长请求断开 | strict SSE finalizer、delta contract、request-scoped keepalive | `tests/unit/generation/`、`tests/unit/background/` |
 | token 导致过量 Lit render 或隐藏 tab 重绘 | `render-scheduler.ts` 与 visible-task guard | `tests/unit/panel/render-scheduler.test.ts`、`tests/dom/panel/mount-generation-render.test.ts` |
+| 总结完成打断输入、修改关注点意外请求或丢失焦点 | `isSummaryFocusOpen`、draft/submitted 比较、active element guard 与明确 focus transition | `tests/dom/panel/mount-summary-focus.test.ts` |
+| 点击/选择正文误跳转、时间戳伪造或外部资源请求 | `markdown.ts` 两次净化、文本节点装饰和按钮归属/秒数校验；`panel-view.ts` 只响应时间戳按钮 | `tests/dom/panel/markdown-timestamps.test.ts`、`tests/dom/panel/panel-markdown-safety.test.ts` |
 | Options reset 后显示值与 save 不同 | Lit `.value`/`.checked` property binding | `tests/dom/options/options-live-controls.test.ts` |
 | Chrome Autofill/恢复把一个 provider 的 key/model 带到另一个 provider，或 authoritative reset 后仍显示旧值 | provider-keyed credential/model DOM、API key 的非 password-manager attributes、三个 `live()` binding、reveal reset transitions | `tests/dom/options/options-provider-profiles.test.ts`、`tests/dom/options/options-live-controls.test.ts` |
-| MV3 settings port 断开后 Panel 仍可生成、一直 error 或重复使用 defaults | public client outage callback、connection generation/active-port identity、100–5000 ms reconnect backoff、valid-snapshot recovery | `tests/unit/settings/public-client.test.ts`、`tests/dom/panel/mount-settings-readiness.test.ts` |
+| MV3 settings port 断开后 Panel 闪成“打开设置”、仍可生成、一直 error 或重复使用 defaults | public client `onReconnecting`、1500 ms 错误等待与立即 fail-closed、connection generation/active-port identity、100–5000 ms reconnect backoff、valid-snapshot recovery | `tests/unit/settings/public-client.test.ts`、`tests/dom/panel/mount-settings-readiness.test.ts` |
 | 点击 Panel A 的 More 区域后 Panel B 仍打开、页面同名 class 阻止关闭，或 menu action 影响其他 Panel | outside pointer 必须按每个 mount 自己的 wrapper 节点 identity 判断；menu action 的 explicit close 只修改 originating panel | `tests/dom/panel/mount.test.ts` |
 | 折叠一个 Panel 后，新视频或另一个 Panel 也被折叠 | `mountPanel()` 的 per-instance `isCollapsed`、reset 与 dispose/remount 边界 | `tests/dom/panel/mount.test.ts` |
 | 折叠后 More 菜单不可见 | `.panel.menu-open` overflow escape；不要把 jsdom DOM 断言冒充真实布局 | `tests/dom/panel/mount.test.ts`；真实 Chrome/Bilibili 仍非门禁 |
@@ -132,6 +135,7 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 | `src/panel/**` | 三 tab、per-instance 折叠/menu（含 reset、dispose/remount、outside pointer 与显式 close）、折叠态 More overflow、时间戳跳转、生成状态、public-settings outage/recovery、Note drawer、复制/下载反馈与 cleanup、Shadow DOM 样式隔离 |
 | `src/generation/**`、`src/background.ts` 或 `src/background-app.ts` | start/cancel/token/done/error code、public snapshot/live ordering、OpenAI 与 DeepSeek payload、decoder dispatch、SSE 分块、断连与重试、Markdown 净化 |
 | `src/settings/**` 或 options | private envelope/legacy raw compatibility、per-write revision provenance、保存/重载、lossless watcher handoff、delayed own-save acknowledgement、旧字段迁移、provider-keyed/live controls、public port fail-closed/reconnect/recovery、各消费者的缓存失效 |
+| `src/ui/theme.ts` 或 Panel/Options 样式 | 两个 context 的颜色/字号/焦点反馈、窄窗口溢出、原生控件键盘操作、正文选择与时间戳 hit-testing |
 | Vite config、入口或 manifest | 完整 `dist/` 文件、扩展加载、service worker、options、权限与 host access |
 
 ## Chrome smoke matrix
@@ -146,15 +150,24 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 | SPA | Video → unsupported → video | One panel; old work/listeners disposed |
 | Host recovery | Remove `#readable-captions-root` | Same host/state returns once |
 | Languages | Switch B→C rapidly, then force failure | C wins; failure rolls back |
-| Provider profiles | DeepSeek → OpenAI → DeepSeek，再反向切换 | 两边 key/Overview/Intensive model 各自保留，不串用 |
+| Provider profiles | DeepSeek → OpenAI → DeepSeek，再反向切换 | 两边 key/Summary/Reading model 各自保留，不串用 |
 | Credential DOM | 在 DevTools 中记录 key input identity/attributes，显示 key 后切 provider，并模拟浏览器恢复 live value | control node 被重建；`type=text`、provider-specific name 与 browser-assistance opt-outs 保持；切换/authoritative transition 后重新隐藏，browser-mutated value 被 draft 纠正 |
 | Options persistence | 同时配置两边 profile，保存并重开 Options | OpenAI 与 DeepSeek profile 都保持 canonical 值 |
 | Options lifecycle | 注入 load failure/Retry；用两个 Options tab 测 clean/dirty update 和 X/no-ack → Z → X | 失败态不能保存 defaults；Retry 恢复；clean 自动更新，dirty 显式 conflict；未来同值 external write 不被旧 acknowledgement 吞掉 |
 | Panel settings | 延迟/破坏 public-settings 首次读取 | pending/error 明示；生成 tab、Note、copy/download fail closed，原文/设置仍可用 |
-| MV3 reconnect | 在 ready 后断开 public-settings port，再让 background 恢复并发布有效 snapshot | outage 期间 Panel error/fail closed；backoff 重连；只在 valid snapshot 后恢复 ready，旧 port/defaults 不生效 |
+| MV3 reconnect | 在 ready 后让后台空闲休眠/断开 public-settings port；分别在 1500 ms 内恢复、超过 1500 ms 或返回明确 read error | 立即 fail closed；短暂重连保留正文、不闪错误占位；超时/明确 read error 才显示错误；backoff 重连，只在 valid snapshot 后恢复 ready，旧 port/defaults 不生效 |
+| Reconnect cache | 完成总结/阅读稿/Note 后断连再恢复相同配置；编辑关注点期间重连；再中断进行中请求 | 短暂重连保留正文 DOM/滚动位置、输入焦点/草稿及打开的 Note，没有第二次 provider 请求；中断的 partial 被丢弃并需手动重试；恢复时配置改变或关闭生成仍使旧结果失效 |
+| Privacy/defaults | 新安装打开 Options，阅读披露和包内隐私政策，主动启用并保存；再检查升级迁移 | 新安装 AI 关闭、原文可用；保存明确选择；已有明确开关保留 |
+| Markdown resources | 返回含外链图片、SVG、媒体和脚本的生成 Markdown | 无自动外部资源请求，正常文本、表格、代码及时间戳仍可用 |
+| Release assets | 加载发布 ZIP 解压目录并打开 Options 中的隐私链接 | 图标完整，privacy.html 可离线阅读，ZIP 根目录入口可加载 |
 | Generation disabled | 关闭生成后从 Panel/port 尝试 start | 无 keepalive、无外部 provider request，返回 disabled error |
 | Providers | 分别用获授权的 OpenAI 与 DeepSeek 凭据生成 | 每边只用自己的 profile/endpoint，payload 兼容并完成 streaming |
 | Streaming | Cancel/retry a long generation | No partial success; worker stays active |
+| Summary defaults | 首次进入总结；对比短/长视频的生成内容并点击时间戳 | 默认总结整个视频，以 TL;DR 开头给出核心结论，其后自然组织要点和依据，不强制其余标题或条目数量；时间戳可回看，未补字幕外事实 |
+| Reading content | 用获授权的 provider 对同一课程/教程分别生成总结与阅读稿，并加入字幕依赖画面或图表的视频；检查中英文面板与 Options | 显示“阅读稿 / Reading”；连贯保留论证、步骤、重要例子和条件，按主题分段并有可回看的章节时间戳；去掉口头重复，不只是加长总结；画面信息不足时明确说明且不编造；无额外关注点输入，旧 `intensive` 配置继续生效 |
+| Summary focus | 输入关键词/自然语言但不提交；提交 A 后在流式期间改为 B 并再次提交；随后清空提交；检查空格/方向键和 IME | 编辑无额外请求，提交才生成；B 取消并替换 A，旧回调不污染 B；相同关注点生成中禁止重复提交；空白提交普通总结；仍发送完整字幕；输入不会触发宿主播放器快捷键 |
+| Focus lifecycle | 提交关注点后制造生成错误，再编辑草稿并重试；切 tab/折叠/恢复 host；分别测试字幕切换成功、失败和视频跳转 | retry 沿用上次提交值；同一面板保留草稿与提交值；成功换字幕/视频清空，换字幕失败保留；无 storage 写入 |
+| Focus limits/privacy | 输入 2000 字符及超长内容，检查 Options/面板披露和 generation payload；分别用两个 provider 生成 | 输入上限和协议校验一致；本次关注点仅发所选 provider；长期总结偏好与当前视频关注点含义清楚，阅读稿/Note 不带关注点 |
 | Options | Change/reset/save General and Export controls | Displayed values equal saved values |
 | More menu | 同时打开 A/B：点击 A 的 More wrapper；重开后点击页面同名 class；再次重开并用键盘在 A 触发语言 action | A wrapper pointer 只保留 A 并关闭 B；页面同名 class 对两者都是外部；键盘触发的语言 action 只关闭 originating A、不影响 B；鼠标触发时，前置 pointerdown 会先按 outside-pointer 规则关闭 B |
 | Collapsed More | 折叠 Panel 后打开 More，并用鼠标/键盘触发各项 | menu 不被 Panel 自身裁剪且可 hit-test；另行观察 Bilibili 祖先裁剪和小 viewport |
@@ -162,6 +175,10 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 | Dev | Start dev and trigger content rebuild | All five artifacts remain |
 | Titles | Export `GPT-5` and `A-B-C` videos | Hyphens preserved; invalid chars sanitized |
 | Security | Inspect generation/public messages、service-worker console 和 Panel DOM | No API key/full settings/provider error body exposure；generation error 只有 validated code/safe message |
+| Summary compact UI | 完成总结，再添加/修改关注点；在完成前聚焦输入或留下未提交草稿；用键盘展开/收起/重新生成 | 未编辑时完成后收起，显示当前范围与操作；输入/草稿不被自动打断；展开聚焦末尾、收起恢复按钮焦点；展开/收起不请求，重新生成使用上次提交值 |
+| Markdown timestamp UI | 在总结、阅读稿和 Note 中点击/选择正文，再用鼠标及 Enter/Space 激活时间戳 | 仅时间戳按钮跳转且不触发播放器快捷键；正文可正常选择；代码和链接中的时间不变成跳转按钮 |
+| Panel visual layout | 在真实 Bilibili 侧栏和较窄窗口检查三视图、关注点展开/收起、长关键词、列表、代码、表格及 More | 白/灰/蓝主题与正文层级一致；控件可见、无横向撑破、焦点清晰；滚动与宿主样式隔离正常 |
+| Options responsive UI | 在桌面及约 390 px 窗口依次检查四个分类，用键盘导航并执行编辑/保存/重置、展开隐私说明 | 分类按钮可键盘激活且当前项明确；字段分组/单列布局无溢出；费用、接收方与自动请求说明直接可见；显示值与保存值一致 |
 
 “Providers”需要获授权的真实凭据；“Subtitle URLs/Multipart”等依赖当日 Bilibili 页面状态。没有可用浏览器 session、测试 URL、故障注入或凭据时，相关行一律明确记录为未验证，绝不从 Vitest/build 推断为通过。
 
@@ -175,6 +192,9 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 | Collapsed More hit-testing | 未验证 | 当前自动化环境未提供已加载扩展的真实 Bilibili 页面；jsdom 不能证明裁剪、stacking context 或 hit-testing | 非门禁 |
 | Clipboard/download user activation | 未验证 | 当前自动化环境未提供可交互的已加载扩展 session，未实测真实 clipboard permission 与 download activation | 非门禁 |
 | Authenticated OpenAI / DeepSeek | 未验证 | 未提供获授权的真实 provider 凭据；没有发送真实请求 | 非门禁 |
+| Reading content | 未验证 | 尚未用真实视频和获授权 provider 比较阅读稿与总结；提示词/DOM 回归不能证明论证、步骤、例子或画面缺失提示的实际质量 | 非门禁 |
+| Summary compact UI / Markdown timestamp UI | 未验证 | 真实 Chrome/Bilibili 中的焦点、选择、播放器快捷键与跳转未执行；DOM 回归及本地模拟预览不能代替真实页面 | 非门禁 |
+| Panel visual layout / Options responsive UI | 未验证 | 未在已加载扩展的 Chrome context 中实测侧栏、窄窗口和键盘操作；本地模拟预览不能证明扩展环境布局 | 非门禁 |
 
 ## 常见修改路径
 
@@ -184,9 +204,9 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 
 1. 在 `src/generation/provider-catalog.ts` 增加唯一 entry：stable `id`、label、API-key help URL、model placeholder/help、可选的 request-time `defaultModel`，以及构造 endpoint、Authorization、body 和 `streamDecoder` 的 `buildRequest()`。不要在 Options 或 `llm-api.ts` 再加一套 provider switch；新 decoder id 必须同时加入 exhaustive `Record<GenerationStreamDecoderId, ProviderStreamDecoder>` registry 并实现真实 adapter。显式 model/default 的判定继续走 catalog-owned `resolveGenerationProviderModel()`，错误使用 selected entry identity，不添加 provider-specific transport 分支。
 2. 在 `manifest.json` 为实际 API endpoint 加最小 `host_permissions`，运行完整 build，并核对 `dist/manifest.json` 与 service-worker Network。不要用宽泛 wildcard 代替已知 host。
-3. 当外部数据接收方变化时，更新 Chrome Web Store/发布流程中的 privacy disclosure 和任何面向用户的外发说明，明确 provider 会收到完整字幕、标题、URL、字幕来源及可用的 `aid`/`cid`。仓库当前没有独立 privacy-policy 文件，不能因此跳过这项；在交付记录中写明披露更新位置。
+3. 当外部数据接收方变化时，更新 `static/privacy.html`、`docs/store-listing.md`、Options 外发说明及公开托管的政策，明确 provider 会收到完整字幕、标题、URL、字幕来源及可用的 `aid`/`cid`；在交付记录中写明披露更新位置。
 4. 验证 canonical `generationProviderSettings[newId]` 是独立 profile，初始 key/model 不从其他 provider 复制；默认模型优先放在 catalog 作 request-time fallback。同步 `mergeSettings()` 的 normalize/migration 测试：新 schema 存在时绝不复活 globals；仅在缺失时迁移到 precedence 选中的单个 provider；`saveSettings()` envelope 的 settings payload 只保存 canonical profiles，revision 只作为 private provenance。
-5. 在 Options 中确认新按钮/label/help/placeholder 来自 catalog，key 与 Overview/Intensive model 只绑定 selected profile；credential/model section 必须以 provider 为 DOM identity，API key 不采用 `type="password"`/共享 name，值使用 `live()`，provider/authoritative transitions 后 reveal 回到 hidden。实际填充并往返切换 **OpenAI、DeepSeek 和新 provider**，确认 node identity 更换且现有两份 profile 与新 profile 都不丢失；再 Save/reopen、Reset/save，确认每个 profile 都存在且无 legacy globals。
+5. 在 Options 中确认新按钮/label/help/placeholder 来自 catalog，key 与 Summary/Reading model 只绑定 selected profile；credential/model section 必须以 provider 为 DOM identity，API key 不采用 `type="password"`/共享 name，值使用 `live()`，provider/authoritative transitions 后 reveal 回到 hidden。实际填充并往返切换 **OpenAI、DeepSeek 和新 provider**，确认 node identity 更换且现有两份 profile 与新 profile 都不丢失；再 Save/reopen、Reset/save，确认每个 profile 都存在且无 legacy globals。
 6. 增加 focused tests：catalog adapter 的 URL/header/body/default model，selected-profile key/model 与 missing-key-before-fetch，decoder registry dispatch/exhaustiveness，settings defaults/normalization/migration/canonical save/secret-free 64-bit public digest，以及 `tests/dom/options/options-provider-profiles.test.ts` 的切换与持久化。fixture 只用明显的 fake key；provider HTTP/SSE/dependency leak tests 必须断言 fake marker 不进入 runtime message、DOM 或 log；如新增 decoder，再覆盖 chunk boundary、provider error 和 strict completion。
 7. 用真实 Chrome 加载新 build 做 smoke：处理新增 host permission，完成 profile 切换与 Options 重开，使用获授权的该 provider 测试账号完成一次 streaming，并在 service-worker Network 确认正确 endpoint、认证方式和 payload；再关闭 generation，确认没有外部请求。没有凭据或浏览器 session 时逐项写“未验证”和原因，不能用 Vitest/build 代替。
 8. 更新 [`architecture.md`](architecture.md) 的 provider 行为/外发数据与上面的 Chrome smoke 记录；不得把 API key、key-derived value 或真实账号信息写进 docs、fixture、日志或 commit。
@@ -222,7 +242,8 @@ Watcher 仍只观察/rebuild content：改动 background、options、manifest �
 2. 折叠、More menu、mode、UI language、生成、Note drawer 和导出反馈都由每个 `mountPanel()` 实例拥有，`panel-view.ts` 通过受控值/回调渲染这些状态。outside pointer 必须按该 mount 自己的 wrapper 节点 identity 判断并关闭 path 外的实例；reset 和 originating panel 的 menu action 都必须通过明确的 `isMenuOpen = false` / `onMenuOpenChange(false)` transition 关闭。`updateData()` 保留同实例折叠，reset 与新 dispose/remount session 展开。`panel-view.ts` 仍直接处理时间戳跳转和 Markdown 渲染，因此不要假定它是纯函数。
 3. 保持 Shadow DOM 隔离和三视图产品边界。
 4. 新增长生命周期的 document/storage/runtime listener 时，在 session/panel cleanup 中成对注销，并为 replacement、unsupported route、host recovery 和 dispose 增加测试。
-5. 不把动态、不可信 Markdown 直接交给 `unsafeHTML`；保持 `marked` → DOMPurify → `unsafeHTML`。
+5. 不把动态、不可信 Markdown 直接交给 `unsafeHTML`；保持 `marked` → DOMPurify → 扩展创建时间戳按钮 → DOMPurify → `unsafeHTML`。模型提供的按钮和属性必须在装饰前移除；点击只处理经过校验的时间戳按钮，正文保留正常选择行为。
+6. Panel 与 Options 使用 `src/ui/theme.ts` 的共享主题变量；两处都检查键盘焦点和窄窗口布局，保留 Options 的原生导航/表单语义与现有保存生命周期。
 
 ## 代码与补丁约定
 

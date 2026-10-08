@@ -4,7 +4,7 @@ import {
     type GenerationPortDependencies,
     type KeepAliveRunner,
 } from "../../../src/generation/background-stream";
-import type { GenerationRequest } from "../../../src/generation/types";
+import { MAX_GENERATION_FOCUS_LENGTH, type GenerationRequest } from "../../../src/generation/types";
 import { GenerationUserError } from "../../../src/generation/errors";
 import { createSettings, generationRequest } from "../../helpers/generation";
 import { createFakeRuntimePort } from "../../helpers/runtime-port";
@@ -42,6 +42,53 @@ function createDependencies(
 }
 
 describe("attachGenerationStreamPort", () => {
+    it("forwards per-video focus and the full transcript without changing stored settings", async () => {
+        const fake = createFakeRuntimePort();
+        const settings = createSettings();
+        const settingsBefore = JSON.stringify(settings);
+        const request: GenerationRequest = {
+            ...generationRequest,
+            focus: "部署成本和踩坑",
+            transcript: [
+                ...generationRequest.transcript,
+                { from: 60, to: 70, content: "unrelated but necessary context" },
+            ],
+        };
+        const streamGenerationFromApi = vi.fn(async () => "focused summary");
+        attachGenerationStreamPort(fake.port, createDependencies({
+            getSettings: async () => settings,
+            streamGenerationFromApi,
+        }));
+
+        fake.emitMessage({ type: "start", request });
+        await flushPromises();
+
+        expect(streamGenerationFromApi).toHaveBeenCalledWith(expect.objectContaining({ request, settings }));
+        expect(JSON.stringify(settings)).toBe(settingsBefore);
+        expect(fake.postedMessages).toEqual([{ type: "done", text: "focused summary" }]);
+    });
+
+    it.each([
+        { task: "overview", focus: "x".repeat(MAX_GENERATION_FOCUS_LENGTH + 1) },
+        { task: "overview", focus: 42 },
+        { task: "intensive", focus: "deployment" },
+        { task: "note", focus: "" },
+    ])("rejects invalid focus before settings, keepalive or provider work ($task)", async (invalid) => {
+        const fake = createFakeRuntimePort();
+        const getSettings = vi.fn(async () => createSettings());
+        const keepAlive = vi.fn<KeepAliveRunner>((work) => work());
+        const streamGenerationFromApi = vi.fn(async () => "unexpected");
+        attachGenerationStreamPort(fake.port, createDependencies({ getSettings, keepAlive, streamGenerationFromApi }));
+
+        fake.emitMessage({ type: "start", request: { ...generationRequest, ...invalid } });
+        await flushPromises();
+
+        expect(getSettings).not.toHaveBeenCalled();
+        expect(keepAlive).not.toHaveBeenCalled();
+        expect(streamGenerationFromApi).not.toHaveBeenCalled();
+        expect(fake.postedMessages).toEqual([{ type: "error", code: "invalid-request" }]);
+    });
+
     it("does not start keepalive or a provider request when generation is disabled", async () => {
         const fake = createFakeRuntimePort();
         const keepAlive = vi.fn<KeepAliveRunner>((work) => work());
@@ -164,10 +211,12 @@ describe("attachGenerationStreamPort", () => {
         fake.emitMessage({ type: "start", request: generationRequest });
         await flushPromises();
         fake.emitMessage({ type: "start", request: { transcript: [], task: "invalid" } });
+        fake.emitMessage({ type: "start", request: { ...generationRequest, focus: 42 } });
 
         expect(streamGenerationFromApi).toHaveBeenCalledOnce();
         expect(signals[0]?.aborted).toBe(false);
         expect(fake.postedMessages).toEqual([
+            { type: "error", code: "invalid-request" },
             { type: "error", code: "invalid-request" },
         ]);
 

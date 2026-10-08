@@ -32,7 +32,7 @@ vi.mock("../../../src/settings/public-client", async () => {
     const { DEFAULT_PUBLIC_SETTINGS } = await import("../../../src/settings/public");
     return {
         watchPublicSettings(listener: (settings: typeof DEFAULT_PUBLIC_SETTINGS) => void) {
-            listener({ ...DEFAULT_PUBLIC_SETTINGS, defaultTab: mocks.defaultTab });
+            listener({ ...DEFAULT_PUBLIC_SETTINGS, generationEnabled: true, defaultTab: mocks.defaultTab });
             return mocks.stopSettings;
         },
     };

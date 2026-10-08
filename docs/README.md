@@ -19,6 +19,7 @@
 | 设置、Options 或公开设置边界 | `src/settings/`、`src/options/index.ts` | `tests/unit/settings/`、`tests/dom/options/` |
 | 标题或导出文件名 | `src/panel/title-utils.ts`、`src/panel/export-utils.ts` | `tests/unit/panel/title-utils.test.ts`、`tests/dom/panel/mount.test.ts` |
 | 构建、入口或权限 | `package.json`、三个 Vite config、`manifest.json`、`copy-manifest.mjs` | `tests/integration/dev-output.test.ts`，再运行完整 build/artifact 检查 |
+| 商店发布、隐私或打包 | `docs/store-listing.md`、`static/privacy.html`、`scripts/package-extension.mjs` | `tests/integration/release-package.test.ts`、`npm run package`；最新记录见 `docs/release-checks-2026-09-07.md`，此前记录见 `docs/release-checks-2026-09-06.md` 和 `docs/release-checks-2026-09-05.md` |
 
 ## 文档约定
 

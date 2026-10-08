@@ -4,6 +4,7 @@ import type { ActionFeedback, Mode, PanelAction, PublicSettingsStatus } from "./
 import { streamGeneration } from "../generation/llm-provider";
 import { getSafeGenerationErrorMessage } from "../generation/errors";
 import type { GenerationMetadata, GenerationTask } from "../generation/types";
+import { MAX_GENERATION_FOCUS_LENGTH } from "../generation/types";
 import { watchPublicSettings } from "../settings/public-client";
 import type { PublicExtensionSettings } from "../settings/types";
 import {
@@ -73,7 +74,7 @@ function buildGenerationMetadata(data: PanelData): GenerationMetadata {
 }
 
 function getGenerationFileSuffix(mode: Exclude<Mode, "original">): string {
-    return mode === "overview" ? "overview" : "intensive";
+    return mode === "overview" ? "summary" : "reading";
 }
 
 export function mountPanel(
@@ -116,6 +117,9 @@ export function mountPanel(
     let subtitleController: AbortController | null = null;
     let pendingSubtitleUrl: string | null = null;
     let subtitleError: string | null = null;
+    let overviewFocusDraft = "";
+    let overviewFocus = "";
+    let isSummaryFocusOpen = true;
 
     const generationStates: Record<GenerationTask, GenerationState> = {
         overview: createGenerationState(),
@@ -154,6 +158,12 @@ export function mountPanel(
         clearGenerationState("note");
     };
 
+    const clearOverviewFocus = (): void => {
+        overviewFocusDraft = "";
+        overviewFocus = "";
+        isSummaryFocusOpen = true;
+    };
+
     const clearActionFeedback = (invalidate = true): void => {
         if (invalidate) actionRequestVersion += 1;
         if (actionFeedbackTimer !== null) {
@@ -164,7 +174,7 @@ export function mountPanel(
     };
 
     const generate = (task: GenerationTask): void => {
-        if (settingsStatus !== "ready" || !generationEnabled || isDisposed) {
+        if (settingsStatus !== "ready" || !generationEnabled || isDisposed || data.status !== "ready") {
             return;
         }
 
@@ -192,6 +202,7 @@ export function mountPanel(
                 transcript: data.transcript,
                 task,
                 metadata: buildGenerationMetadata(data),
+                ...(task === "overview" && overviewFocus ? { focus: overviewFocus } : {}),
             },
             onToken: (partialText: string) => {
                 if (!isCurrentRequest()) return;
@@ -202,12 +213,18 @@ export function mountPanel(
             },
             onDone: (fullText: string) => {
                 if (!isCurrentRequest()) return;
+                const closeFocusEditor = task === "overview"
+                    && overviewFocusDraft.trim() === overviewFocus
+                    && shadow.activeElement?.id !== "summary-focus-input";
+                const restoreFocus = closeFocusEditor && !!shadow.activeElement?.closest(".summary-focus");
+                if (closeFocusEditor) isSummaryFocusOpen = false;
                 state.requestVersion += 1;
                 state.text = fullText;
                 state.isGenerating = false;
                 state.activeAbort = null;
                 if (isGenerationTaskVisible(task)) {
                     generationRenderScheduler.flush();
+                    if (restoreFocus) shadow.querySelector<HTMLButtonElement>(".summary-focus-toggle")?.focus({ preventScroll: true });
                 }
             },
             onError: (err: Error) => {
@@ -256,8 +273,46 @@ export function mountPanel(
             return;
         }
 
+        if (mode === "overview" && shadow.activeElement?.matches(".summary-refresh")) {
+            shadow.querySelector<HTMLButtonElement>(".summary-focus-toggle")?.focus({ preventScroll: true });
+        }
         clearGenerationState(mode);
         generate(mode);
+    };
+
+    const handleOverviewFocusChange = (value: string): void => {
+        if (isDisposed) return;
+        overviewFocusDraft = value;
+        renderPanel();
+    };
+
+    const handleSummaryFocusOpenChange = (isOpen: boolean): void => {
+        if (isDisposed) return;
+        isSummaryFocusOpen = isOpen;
+        renderPanel();
+        if (isOpen) {
+            const input = shadow.querySelector<HTMLTextAreaElement>("#summary-focus-input");
+            input?.focus({ preventScroll: true });
+            input?.setSelectionRange(input.value.length, input.value.length);
+        } else {
+            shadow.querySelector<HTMLButtonElement>(".summary-focus-toggle")?.focus({ preventScroll: true });
+        }
+    };
+
+    const handleSubmitOverview = (): void => {
+        if (
+            isDisposed || mode !== "overview" || settingsStatus !== "ready"
+            || !generationEnabled || data.status !== "ready" || !data.transcript?.length
+            || overviewFocusDraft.length > MAX_GENERATION_FOCUS_LENGTH
+        ) return;
+        const nextFocus = overviewFocusDraft.trim();
+        if (generationStates.overview.isGenerating && nextFocus === overviewFocus) return;
+        if (shadow.activeElement?.matches(".summary-submit")) {
+            shadow.querySelector<HTMLButtonElement>('.summary-focus button[aria-expanded="true"]')?.focus({ preventScroll: true });
+        }
+        overviewFocus = nextFocus;
+        clearActionFeedback();
+        generate("overview");
     };
 
     const handleOpenNote = (): void => {
@@ -365,6 +420,7 @@ export function mountPanel(
             pendingSubtitleUrl = null;
             subtitleError = null;
             clearAllGenerationStates();
+            clearOverviewFocus();
             isNoteOpen = false;
             callbacks.onTranscriptChange?.({
                 transcript,
@@ -484,6 +540,14 @@ export function mountPanel(
                 onCopy: handleCopyNoteAction,
                 onDownload: handleDownloadNoteAction,
             },
+            {
+                draft: overviewFocusDraft,
+                submitted: overviewFocus,
+                isOpen: isSummaryFocusOpen,
+                onChange: handleOverviewFocusChange,
+                onSubmit: handleSubmitOverview,
+                onOpenChange: handleSummaryFocusOpenChange,
+            },
         ), shadow);
     };
 
@@ -559,19 +623,26 @@ export function mountPanel(
         renderPanel();
     };
 
-    const handlePanelSettingsError = (error: Error): void => {
+    const handlePanelSettingsUnavailable = (status: "reconnecting" | "error", error?: Error): void => {
         if (isDisposed) {
             return;
         }
 
-        settingsStatus = "error";
-        settingsError = error.message || "Extension settings are unavailable.";
-        generationEnabled = false;
-        generationSettingsKey = "";
+        settingsStatus = status;
+        settingsError = error?.message ?? null;
         copyFormat = null;
         downloadFormat = null;
-        isNoteOpen = false;
-        clearAllGenerationStates();
+        if (status === "error") {
+            generationEnabled = false;
+            isNoteOpen = false;
+        }
+        for (const task of ["overview", "intensive", "note"] as const) {
+            if (!generationStates[task].isGenerating) continue;
+            clearGenerationState(task);
+            generationStates[task].error = uiLanguage === "zh"
+                ? "设置连接中断，生成已停止。请重试。"
+                : "Generation stopped because the settings connection was interrupted. Please retry.";
+        }
         renderPanel();
     };
 
@@ -592,6 +663,7 @@ export function mountPanel(
         generationRenderScheduler.cancel();
         invalidateSubtitleRequest();
         clearAllGenerationStates();
+        clearOverviewFocus();
         stopWatchingSettings?.();
         stopWatchingSettings = null;
         document.removeEventListener("pointerdown", handlePointerDown, true);
@@ -609,6 +681,7 @@ export function mountPanel(
             clearActionFeedback();
             invalidateSubtitleRequest();
             clearAllGenerationStates();
+            clearOverviewFocus();
             data = next;
             mode = "original";
             hasUserSelectedMode = false;
@@ -622,7 +695,11 @@ export function mountPanel(
 
     managedHost[cleanupKey] = dispose;
     document.addEventListener("pointerdown", handlePointerDown, true);
-    stopWatchingSettings = watchPublicSettings(applyPanelSettings, handlePanelSettingsError);
+    stopWatchingSettings = watchPublicSettings(
+        applyPanelSettings,
+        (error) => handlePanelSettingsUnavailable("error", error),
+        () => handlePanelSettingsUnavailable("reconnecting"),
+    );
 
     renderPanel();
     return handle;

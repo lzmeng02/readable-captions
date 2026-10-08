@@ -221,8 +221,21 @@ describe("Options provider profiles", () => {
         expect.soft(valueOf(app, 'input[data-setting="generationApiKey"]')).toBe("ds-test-key");
         expect.soft(valueOf(app, 'input[data-task="overview"]')).toBe("deepseek-overview");
         expect.soft(valueOf(app, 'input[data-task="intensive"]')).toBe("deepseek-intensive");
+        const effort = app.shadowRoot?.querySelector<HTMLSelectElement>('select[data-reasoning-task="overview"]');
+        expect(effort?.value).toBe("low");
+        expect([...effort!.options].map((option) => option.value)).toEqual(["none", "low", "high", "max"]);
+        effort!.value = "none";
+        effort!.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+        await settle(app);
 
         await selectProvider(app, "openai");
+        const openaiEffort = app.shadowRoot?.querySelector<HTMLSelectElement>('select[data-reasoning-task="intensive"]');
+        expect(openaiEffort?.value).toBe("default");
+        expect([...openaiEffort!.options].map((option) => option.value))
+            .toEqual(["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+        openaiEffort!.value = "low";
+        openaiEffort!.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+        await settle(app);
         expect.soft(valueOf(app, 'input[data-setting="generationApiKey"]')).toBe("oa-test-key");
         expect.soft(valueOf(app, 'input[data-task="overview"]')).toBe("gpt-overview");
         expect.soft(valueOf(app, 'input[data-task="intensive"]')).toBe("gpt-intensive");
@@ -235,10 +248,12 @@ describe("Options provider profiles", () => {
             openai: {
                 apiKey: "oa-test-key",
                 models: { overview: "gpt-overview", intensive: "gpt-intensive" },
+                reasoningEfforts: { overview: "default", intensive: "low" },
             },
             deepseek: {
                 apiKey: "ds-test-key",
                 models: { overview: "deepseek-overview", intensive: "deepseek-intensive" },
+                reasoningEfforts: { overview: "none", intensive: "high" },
             },
         });
         expect.soft(saved).not.toHaveProperty("generationApiKey");

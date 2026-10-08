@@ -1,4 +1,4 @@
-import type { GenerationRequest, GenerationTask } from "./types";
+import { MAX_GENERATION_FOCUS_LENGTH, type GenerationRequest, type GenerationTask } from "./types";
 import { isGenerationErrorCode, type GenerationErrorCode } from "./errors";
 
 export const GENERATION_STREAM_PORT = "readable-captions-generation-stream";
@@ -42,7 +42,18 @@ export function isGenerationStartMessage(
         return false;
     }
 
-    return Array.isArray(message.request.transcript) && isGenerationTask(message.request.task);
+    const request = message.request;
+    if (!Array.isArray(request.transcript) || !isGenerationTask(request.task)) {
+        return false;
+    }
+
+    if ("focus" in request) {
+        return request.task === "overview"
+            && typeof request.focus === "string"
+            && request.focus.length <= MAX_GENERATION_FOCUS_LENGTH;
+    }
+
+    return true;
 }
 
 export function isGenerationCancelMessage(
