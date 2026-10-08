@@ -250,3 +250,40 @@ describe("registerBackground", () => {
         );
     });
 });
+
+describe("options page requests", () => {
+    function register(openOptionsPage: () => unknown) {
+        let listener: ((message: unknown) => void) | undefined;
+        registerBackground({
+            chrome: {
+                runtime: {
+                    onMessage: { addListener: (next) => { listener = next; } },
+                    openOptionsPage,
+                },
+            },
+            getSettings: async () => createSettings(),
+            restrictStorageAccessToTrustedContexts: async () => { },
+            watchSettings: () => () => { },
+            streamGenerationFromApi: vi.fn(),
+            keepAlive: ((work) => work()) as KeepAliveRunner,
+        });
+        return (message: unknown) => listener?.(message);
+    }
+
+    it("opens the options page only for the dedicated content-script message", () => {
+        const openOptionsPage = vi.fn();
+        const send = register(openOptionsPage);
+
+        for (const message of [null, "readable-captions-open-options", {}, { type: "other" }, { type: 1 }]) send(message);
+        expect(openOptionsPage).not.toHaveBeenCalled();
+
+        send({ type: "readable-captions-open-options" });
+        expect(openOptionsPage).toHaveBeenCalledOnce();
+    });
+
+    it("ignores failures while opening the options page", async () => {
+        expect(() => register(() => { throw new Error("blocked"); })({ type: "readable-captions-open-options" })).not.toThrow();
+        register(() => Promise.reject(new Error("blocked")))({ type: "readable-captions-open-options" });
+        await flushPromises();
+    });
+});

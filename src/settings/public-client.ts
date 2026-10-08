@@ -1,7 +1,7 @@
 import {
     isPublicSettingsPortMessage,
     PUBLIC_SETTINGS_PORT,
-} from "./public";
+} from "./public-protocol";
 import type { PublicExtensionSettings } from "./types";
 
 type RuntimePort = {

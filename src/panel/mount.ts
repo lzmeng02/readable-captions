@@ -6,6 +6,7 @@ import { getSafeGenerationErrorMessage } from "../generation/errors";
 import type { GenerationMetadata, GenerationTask } from "../generation/types";
 import { MAX_GENERATION_FOCUS_LENGTH } from "../generation/types";
 import { watchPublicSettings } from "../settings/public-client";
+import { OPEN_OPTIONS_MESSAGE } from "../settings/public-protocol";
 import type { PublicExtensionSettings } from "../settings/types";
 import {
     copyMarkdownNote,
@@ -36,12 +37,13 @@ type GenerationState = {
     requestVersion: number;
 };
 
+// Content scripts cannot call runtime.openOptionsPage(); the background worker opens it,
+// so options.html does not have to be web-accessible to the host page.
 async function openExtensionOptionsPage(): Promise<void> {
-    const chromeApi = (globalThis as any).chrome;
-    if (chromeApi?.runtime?.openOptionsPage) {
-        chromeApi.runtime.openOptionsPage();
-    } else if (chromeApi?.runtime?.getURL) {
-        window.open(chromeApi.runtime.getURL("options.html"), "_blank");
+    try {
+        await (globalThis as any).chrome?.runtime?.sendMessage?.({ type: OPEN_OPTIONS_MESSAGE });
+    } catch {
+        // The extension context may have been invalidated; the panel already reports that state.
     }
 }
 

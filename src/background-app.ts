@@ -1,11 +1,12 @@
 import { attachGenerationStreamPort, type KeepAliveRunner, type RuntimePort } from "./generation/background-stream";
 import { GENERATION_STREAM_PORT } from "./generation/protocol";
 import type { streamGenerationFromApi } from "./generation/llm-api";
+import { toPublicSettings } from "./settings/public";
 import {
+    OPEN_OPTIONS_MESSAGE,
     PUBLIC_SETTINGS_PORT,
-    toPublicSettings,
     type PublicSettingsPortMessage,
-} from "./settings/public";
+} from "./settings/public-protocol";
 import type {
     getSettings,
     restrictStorageAccessToTrustedContexts,
@@ -16,9 +17,15 @@ type RuntimeOnConnect = {
     addListener(listener: (port: RuntimePort) => void): void;
 };
 
+type RuntimeOnMessage = {
+    addListener(listener: (message: unknown) => void): void;
+};
+
 export type ExtensionChrome = {
     runtime?: {
         onConnect?: RuntimeOnConnect;
+        onMessage?: RuntimeOnMessage;
+        openOptionsPage?: () => unknown | Promise<unknown>;
         getPlatformInfo?: () => unknown | Promise<unknown>;
     };
 };
@@ -78,6 +85,19 @@ export function registerBackground(deps: BackgroundDependencies): void {
                 type: "settings",
                 settings: publicSettings,
             });
+        }
+    });
+
+    deps.chrome?.runtime?.onMessage?.addListener((message) => {
+        if (typeof message !== "object" || message === null
+            || (message as { type?: unknown }).type !== OPEN_OPTIONS_MESSAGE) {
+            return;
+        }
+
+        try {
+            void Promise.resolve(deps.chrome?.runtime?.openOptionsPage?.()).catch(() => { });
+        } catch {
+            // Opening the options page is best effort.
         }
     });
 
