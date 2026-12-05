@@ -29,24 +29,19 @@ function renderPanel(
         error: null,
         onRetry: vi.fn(),
     };
-    render(panelTemplate(
-        task === "note" ? "original" : task,
-        vi.fn(),
-        {
+    render(panelTemplate({
+        mode: task === "note" ? "original" : task,
+        setMode: vi.fn(),
+        data: {
             status: "ready",
             source: options.source ?? "human_view",
             transcript: [{ from: 0, to: 1, content: "Source captions" }],
         },
-        vi.fn(),
-        options.language ?? "zh",
-        undefined,
-        generation,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        readyOptions,
-        task === "note" ? {
+        onSettingsClick: vi.fn(),
+        currentLang: options.language ?? "zh",
+        generationState: generation,
+        uiOptions: readyOptions,
+        noteState: task === "note" ? {
             ...generation,
             isOpen: true,
             onOpen: vi.fn(),
@@ -54,7 +49,7 @@ function renderPanel(
             onCopy: vi.fn(),
             onDownload: vi.fn(),
         } : undefined,
-    ), shadow);
+    }), shadow);
     return shadow;
 }
 

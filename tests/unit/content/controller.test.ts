@@ -218,6 +218,18 @@ describe("createContentController", () => {
         expect(handle.reset).not.toHaveBeenCalled();
     });
 
+    it("skips querying the anchor when the active host is still connected", async () => {
+        const deps = createDeps();
+        Object.defineProperty(deps.host, "isConnected", { value: true, configurable: true });
+        const controller = createContentController(deps);
+        await controller.navigate(videoUrl);
+
+        controller.recoverHost();
+
+        expect(deps.getAnchor).not.toHaveBeenCalled();
+        expect(deps.anchor.prepend).not.toHaveBeenCalled();
+    });
+
     it("stores an error terminal state so recovery never returns to loading", async () => {
         const deps = createDeps({ loadError: new Error("network down") });
         const controller = createContentController(deps);
@@ -288,6 +300,33 @@ describe("createContentController", () => {
         expect(deps.panelHandles[1]!.updateData).toHaveBeenLastCalledWith({
             ...readyResult,
             status: "ready",
+        });
+    });
+
+    it("preserves UI language and completed generation cache across SPA navigations in the same tab", async () => {
+        const deps = createDeps({
+            routeKeyForUrl: (url) => {
+                const id = url.match(/\/video\/(BV[^?/#]+)/)?.[1];
+                return id ? `bilibili:${id}:p=1` : null;
+            },
+        });
+        const onUiLanguageChange = vi.fn();
+        const controller = createContentController({ ...deps, onUiLanguageChange });
+
+        await controller.navigate("https://www.bilibili.com/video/BV1first");
+        expect(deps.panelCallbacks[0]!.initialUiLanguage).toBe("zh");
+        deps.panelCallbacks[0]!.onUiLanguageChange?.("en");
+        deps.panelCallbacks[0]!.onGenerationComplete?.("https://sub/1.json", "settings-key", "overview", "# Cached summary", "成本");
+        expect(onUiLanguageChange).toHaveBeenCalledWith("en");
+
+        await controller.navigate("https://www.bilibili.com/video/BV1second");
+        expect(deps.panelCallbacks[1]!.initialUiLanguage).toBe("en");
+        expect(deps.panelCallbacks[1]!.getCachedGeneration?.("https://sub/2.json", "settings-key")).toBeNull();
+
+        await controller.navigate("https://www.bilibili.com/video/BV1first");
+        expect(deps.panelCallbacks[2]!.initialUiLanguage).toBe("en");
+        expect(deps.panelCallbacks[2]!.getCachedGeneration?.("https://sub/1.json", "settings-key")).toEqual({
+            overview: { text: "# Cached summary", focus: "成本" },
         });
     });
 });

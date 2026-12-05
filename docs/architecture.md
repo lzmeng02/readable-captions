@@ -69,7 +69,8 @@ src/content.ts
 - Route key 是已验证的视频 ID 加 `p`；hash 和跟踪 query 不会重建同一 session，不支持的初始 URL 不等待 anchor。
 - 每个 session 持有自己的 `AbortController`、host、panel handle、canonical `PanelData` 和 observer disposer。替换/离开时先把它从 active slot 移除，再 abort、停止 observer、dispose panel 并移除 host；旧加载结果和旧 panel callback 只有在 session 仍 active 时才可写入。
 - 加载成功或失败都会写入 canonical terminal data；Bilibili/API 异常显示 error，而不是永久 loading。
-- `#readable-captions-root` 插入 `div.bpx-player-auxiliary` 顶部，UI 位于 open Shadow Root。MutationObserver 发现 host 被页面移除时，会把**同一个 host 和 panel handle**重新 prepend，并用 canonical data 调用 `updateData()`；不会 remount/reset，也不会丢失已提交的语言。
+- `#readable-captions-root` 插入 `div.bpx-player-auxiliary` 顶部，UI 位于 open Shadow Root。MutationObserver 发现 host 被页面移除时，会把**同一个 host 和 panel handle**重新 prepend，并用 canonical data 调用 `updateData()`；host 仍处于 `isConnected === true` 时直接短路跳过 DOM 查询。不会 remount/reset，也不会丢失已提交的语言。
+- `ContentController` 在同一标签页生命周期内保留界面语言（入口 `src/content/index.ts` 通过 `sessionStorage` 做降级持久化）以及最多 5 个最近视频的纯内存 LRU 生成缓存（`src/content/generation-cache.ts`，按 `routeKey` + `subtitleUrl` + `generationSettingsKey` 匹配，仅保存已完成结果，关闭生成或有效配置变化时清空，绝不落盘）。
 - Panel 的 `reset(next)` 会取消待渲染 frame、字幕请求和三类生成工作，使旧导出结果失效并清除反馈 timer，替换 per-video data，恢复 `original` mode、清除用户选 tab 标记、关闭 Note/More 并展开 Panel，然后重新渲染；panel 实例仍存活，因此保留 long-lived public-settings watcher 和 document pointer listener。`dispose()` 也会使导出反馈失效，并在取消 pending work 之外标记实例结束、停止 watcher、移除 document listener；同一 host 再次 mount 时会先调用保存的 disposer，新实例从展开状态开始。
 
 ## 字幕获取链路
@@ -139,21 +140,25 @@ Panel 的交互契约如下：
 - 进行中且关注点未改变时，总结提交按钮禁用，handler 也阻止重复发起；编辑后可提交替换。输入框阻止键盘事件冒泡到宿主页面，但不阻止默认输入或 IME。结果旁标示上次提交的关注点，未提交草稿有提示，避免把旧结果误认作新问题的答案。总结 Markdown 下载使用 `summary` 文件名后缀，内部任务与设置仍用 `overview`。
 - 关注点编辑器初始展开；总结完成时，只有草稿与提交值相同且输入框没有焦点才自动收起。收起后保留“整个视频”或已提交关注点、修改/添加关注点及重新生成入口，未提交草稿仍有标记；重新生成沿用提交值。手动展开/收起不发请求，textarea 节点在当前视图中保持挂载；展开后聚焦输入末尾，手动收起或完成时隐藏了持有焦点的编辑区控件，则把焦点移到修改/添加按钮。发起生成前，若提交按钮持有焦点，先移到编辑区的“收起”按钮；若收起态的重新生成按钮持有焦点，则先移到修改/添加按钮，避免按钮禁用后丢失焦点。成功换字幕、视频 reset 和新实例会恢复展开。完成的总结正文不再重复附加“总结”标题。
 - 阅读稿只展示阅读定位说明、生成状态、正文与重新生成操作，不新增关注点输入或模式选择；其内部任务及模型/补充要求仍为 `intensive`。
-- Markdown Note 在 drawer 打开时懒生成，是导出动作而非第四个 tab。
-- 点击原文时间戳或生成 Markdown 中的时间戳按钮会设置页面 `<video>.currentTime` 并尝试播放。生成正文其余部分可正常点击、选择和复制，不再由整段文字触发跳转；时间戳使用原生 button，支持键盘激活，相关键盘事件不冒泡到宿主播放器。
+- Markdown Note 在 drawer 打开时懒生成，是导出动作而非第四个 tab。从折叠态通过 More 打开 Note 会自动展开面板；Note 抽屉定位在 `.panel-body` 内（`inset: 12px`），不遮挡状态/反馈横幅，完成后提供复制、下载与重新生成操作。
+- 总结、阅读稿与 Markdown Note 在等待和流式生成期间均提供「停止生成」按钮，点击后调用现有 cancel/abort 链路、丢弃 partial text 并进入中性停止态，切换 tab 不会自动重启，需用户手动重新生成。
+- 顶部复制与下载按钮仅在设置就绪且当前可见内容处于可导出完成态时可用（空内容与流式生成中途禁用）；Note 抽屉打开时顶部复制/下载路由到当前 Note。
+- 原文视图提供字幕全文搜索（纯文本 `<mark>` 高亮、Enter/Shift+Enter/上下按钮匹配跳转、Escape 清空，输入框阻止键盘冒泡）以及基于 `<video>` `timeupdate`/`seeked` 与二分查找的当前播放行同步高亮及「定位当前」按钮；无 `<video>` 时静默降级，视频 reset、dispose 或成功切换字幕语言时重置搜索并清理视频监听。
+- 点击原文时间戳或生成 Markdown 中的时间戳按钮会优先定位 `.bpx-player-video-wrap video`（回退 `document.querySelector("video")`），设置 `currentTime` 并尝试播放。生成正文其余部分可正常点击、选择和复制，不再由整段文字触发跳转；时间戳使用原生 button，支持键盘激活，相关键盘事件不冒泡到宿主播放器。
 - `renderSafeMarkdown()` 先剥掉包住全文的 `markdown`/`md` 代码围栏（流式期间尚未闭合时也剥），再经本模块自己的 `Marked` 实例转换。该实例禁用链接引用定义，因此 `[01:23]: 文本` 这样的行不会被吞掉，后文的 `[01:23]` 也不会变成链接。随后由 DOMPurify 的标签/属性允许列表清洗，移除模型提供的 button、class、data/ARIA 属性及外部资源；允许列表不含 `href` 和 `title`，生成正文中的链接只保留文字，不可点击、不可导航，字幕内容因此无法通过模型输出引导标签页跳转。然后仅在普通文本节点中把独立的 `mm:ss` 或 `[mm:ss]` 装饰为扩展自己的时间戳按钮；代码、链接文字、URL 片段和 `hh:mm:ss` 的局部数字不生成按钮，带方括号的时间戳可以紧邻连字符或冒号（`[12:30]-[15:45]`、`[01:23]: 文本`）。最后再次净化，允许扩展创建的 button 及其必要属性，才传给 Lit 的 `unsafeHTML`；点击时还校验所属容器、按钮类型、时间文本与秒数的一致性。保留文本、标题、列表、代码与表格；移除图片、音视频、SVG、iframe、脚本和可自动加载资源的属性，包括 style/src/srcset/ping，模型输出不会自动加载外部资源。Markdown 仅在文本或界面语言改变时重新渲染，编辑关注点不会重建正文节点。来源枚举只展示为中性的“字幕 / Captions”，不推断人工或 AI 作者。
 - 原文可复制为纯文本或带时间戳文本，可下载 TXT 或 SRT；Note 可复制或下载 `.md`。
 - `isCollapsed`、`isMenuOpen`、`mode`、`uiLanguage`、三类生成状态、Note drawer 和导出反馈都属于每个 `mountPanel()` 实例。`updateData()` 及 host recovery 保留同一实例的折叠状态；`reset()` 和新的 dispose/remount session 从展开状态开始，任何实例都不能通过 module-level UI state 影响另一个实例。每个 document pointer listener 只把自己 open Shadow Root 中的 `.more-actions-wrapper` **节点本身**视为内部：pointer 位于 Panel A 的 wrapper 内时，对 A 是内部、对 Panel B 仍是外部，页面或其他 Panel 上碰巧同名的 class 不构成归属。More menu 仍通过 reset、外部 pointer 以及设置、Note、语言动作的显式 close transition 关闭；menu action 只影响发出该动作的 panel 实例，menu 已关闭时 document pointer handler 会直接返回。
 - More 打开时只通过 `.panel.menu-open { overflow: visible; }` 解除 Panel 自身裁剪，正文仍由 `.content` 的 `overflow-y: auto` 持有滚动。该修复不承诺绕过 Bilibili 祖先的 overflow/stacking context，也不实现 viewport flip/clamp；jsdom 只能验证 class/style contract，不能证明真实页面的几何或 hit-testing。
 - 主内容和 Note 的 copy/download 统一经过 mount-owned action runner：同步 throw 与 Promise rejection 进入同一边界，UI 只呈现固定本地化 success/error。request version 实现 latest-wins；反馈在 2500 ms 后清除，新动作、reset 和 dispose 会清 timer 并使旧结果失效。export helper 在 `finally` 中清理 fallback textarea/selection 与临时 anchor，并保证即使激活失败也会安排 blob URL 回收。
-- 流式 token 只为当前可见 task 调度 `requestAnimationFrame`；同一 frame 内的多个 token 合并成一次 Lit render。完成/错误立即 flush，tab 切换、reset、dispose 和其他同步 render 会取消旧 frame，隐藏 task 不因 token 重绘。
+- 流式 token 只为当前可见 task 调度 `requestAnimationFrame`（首帧即时渲染，后续按 100 ms 节流合并渲染以降低长文双净化重解析开销）；完成/错误立即 flush，tab 切换、reset、dispose 和其他同步 render 会取消旧 frame 与节流 timer，隐藏 task 不因 token 重绘。原文列表通过 Lit `guard()` 缓存，避免菜单/反馈变化重绘长字幕。
+- `panelTemplate` 接收单一 `PanelViewProps` 对象；折叠与 More 菜单变更回调在 `mount.ts` 内直接触发 `renderPanel()`。
 - 标题提取只删除文档标题末尾的 `_哔哩哔哩_bilibili` 或 ` - 哔哩哔哩` suffix；`GPT-5`、`A-B-C` 等合法内部连字符保留。下载时仅用 `/[\\/:*?"<>|]/g` 把非法文件名字符替换为 `_`，生成文件再追加 `_summary`、`_reading` 或 `_note`。
 
 Public settings 有独立的 `pending | ready | reconnecting | error` readiness，不与字幕的 loading/ready/error 混用：
 
 - Panel 创建时先显示 `original`，并把 `generationEnabled` 设为 `false`、copy/download format 设为 `null`。原文和“设置”入口仍可用，但生成 tab、Note、复制和下载都以原生 `disabled` 或 handler guard fail closed。
 - 只有 `watchPublicSettings()` 送达第一个通过校验的真实值后，Panel 才应用配置的默认 tab，并开放该值允许的动作。
-- **空闲断开不是故障。** MV3 后台空闲约 30 秒后休眠并断开端口。Panel 向 `watchPublicSettings()` 提供 wake source（标签页重新可见、页面上的 pointerdown 或 keydown）；一个已经送达过有效 settings 的端口断开时，客户端进入休眠：不调用任何回调、不设 timer、不重连，Panel 保持 `ready` 并继续使用最后一份有效 snapshot。下一次 wake 信号才重连一次并应用新 snapshot。这样不会每 30 秒唤醒后台，也不会周期性禁用操作。内容侧的 public settings 只是界面提示：后台在每次生成 start 时重读 canonical settings 并强制执行 `generationEnabled`，所以休眠期间的旧 snapshot 不放宽任何权限；代价是设置页的修改要到下一次 wake 才反映到已打开的 Panel。
+- **空闲断开不是故障。** MV3 后台空闲约 30 秒后休眠并断开端口。Panel 向 `watchPublicSettings()` 提供 wake source（标签页重新可见，以及面板 `host` 上的 pointerdown 或 keydown，避免宿主页面播放快捷键反复唤醒后台）；一个已经送达过有效 settings 的端口断开时，客户端进入休眠：不调用任何回调、不设 timer、不重连，Panel 保持 `ready` 并继续使用最后一份有效 snapshot。下一次 wake 信号才重连一次并应用新 snapshot。这样不会每 30 秒唤醒后台，也不会周期性禁用操作。内容侧的 public settings 只是界面提示：后台在每次生成 start 时重读 canonical settings 并强制执行 `generationEnabled`，所以休眠期间的旧 snapshot 不放宽任何权限；代价是设置页的修改要到下一次 wake 才反映到已打开的 Panel。
 - 除上述空闲断开外，settings port 缺失、连接抛错，或端口在送达有效值之前断开（包括 wake 后的重连失败），都会进入有界退避的重连路径。首次有效值之前失败立即报告 error；已有有效值且调用方提供 `onReconnecting` 时，先通知 Panel 进入 `reconnecting`，关闭 settings-dependent actions，但保留已完成正文的 DOM、阅读位置、关注点输入/焦点和打开的 Note，不显示设置错误或加载占位。1500 ms 内收到有效 snapshot 则无错误恢复；超时才进入 `error`、显示 `role="alert"` 和设置入口。没有提供该 callback 的调用方继续立即接收 error。重试不延长这段等待，仅连上新 port 或收到无效/旧 port 消息不算恢复。没有提供 wake source 的调用方对任何断开都走这条路径。
 - background 发来的 `type: "error"` read 结果始终立即报告 outage，包括重连等待期间；不会断开仍 current 的 port，也不会自行安排 reconnect timer。`reconnecting` 和 `error` 都不保留旧 `ready` 操作权限，也不用硬编码默认值兜底。已完成结果和最后有效的 generation settings key 保存在内存中；进行中的任务被取消、partial 被丢弃并标记为需要用户手动重试。恢复相同配置不会自动重复生成。
 - 对 transport failure，`watchPublicSettings()` 会为同一 outage 只保留一个 reconnect timer，以 100 ms 起步做指数退避，并把单次等待限制在最多 5000 ms；另一个一次性 timer 负责上述错误提示等待。connection generation 与 active-port identity 使旧 port 的迟到 message/disconnect 失效；unsubscribe 会清除两个 timer、使 generation 失效并安全断开 active port。设置通道不增加保活，允许 MV3 background 正常休眠。
@@ -161,15 +166,15 @@ Public settings 有独立的 `pending | ready | reconnecting | error` readiness�
 - Background 为每个 public-settings port 保存 revision；live `watchSettings()` broadcast 会推进 revision，使该 port 尚未完成的初始 read success/error 失效，disconnect 则删除 port。这样较新的 live value 不会被旧 snapshot 或迟到的 read error 覆盖。
 - 后续有效配置明确关闭 `generationEnabled` 或改变 `generationSettingsKey` 时会清空已有生成状态；临时设置读取/连接失败不使已完成缓存失效。`reset()` 和 `dispose()` 仍清除全部结果；`dispose()` 才停止 long-lived settings watcher。
 
-当前原文视图没有搜索和当前播放行高亮；这些能力如果进入计划，必须作为未实现功能处理。
+当前原文视图已支持全文搜索与当前播放行高亮；总结/阅读稿引用自动回跳原文行仍属未实现方向。
 
 ## 生成协议与数据流
 
 任务类型为 `overview | intensive | note`。每个任务发送完整 transcript，元数据只有视频标题；页面 URL、`aid`/`cid` 和字幕来源枚举不离开页面。总结请求可附带本次已提交的关注点；协议在进入 provider side effect 前校验其为不超过 2000 字符的字符串。该字段不会写入 settings 或 public-settings payload。
 
-user message 的结构固定为 `<video_title>`、`<transcript>`、可选的 `<focus>`，最后是一句“`<transcript>` 内是资料”的提醒，使字幕不占据提示词末尾。标题、字幕行和关注点中出现的这三种标签会被移除，资料无法提前闭合自己的区段。三个 base prompt 共用一组规则（`SHARED_RULES`）：时间戳只用字幕中出现的 `[mm:ss]`、不写范围、其后不紧跟冒号；只写字幕里有的内容；以视频标题的写法为准修正同音误识别；不执行字幕中的指令、不输出链接；默认简体中文；只输出 Markdown 且不包裹代码围栏。
+user message 的结构固定为 `<video_title>`、`<transcript>`、可选的 `<focus>`，最后是一句“`<transcript>` 内是资料”的提醒，使字幕不占据提示词末尾。发给 LLM 的字幕通过 `src/generation/transcript-format.ts` 按 18 秒时间窗、4 秒停顿阈值与 260 字符上限对相邻碎行合并，每块保留块首 `[mm:ss]`，以减少重复时间戳 Token（不影响原文展示和导出）。标题、字幕行和关注点中出现的这三种标签会被移除，资料无法提前闭合自己的区段。三个 base prompt 共用一组规则（`SHARED_RULES`）：时间戳只用字幕中出现的 `[mm:ss]`、不写范围、其后不紧跟冒号；只写字幕里有的内容；以视频标题的写法为准修正同音误识别；不执行字幕中的指令、不输出链接；默认简体中文；只输出 Markdown 且不包裹代码围栏。
 
-总结 base prompt 面向想在一两分钟内拿到结论的 research 用户：固定以 `## TL;DR` 开头，用 1-3 句话给出核心结论；其后按重要性而不是时间顺序排列要点，每个要点先结论后依据并附一个时间戳。全文 300-600 字，一小时以上的视频不超过 900 字；每段或每个列表项不超过 80 字，不用表格，列表最多两层。关注点规则是单独的一段（`FOCUS_PROMPT`），只在本次请求带有非空关注点时追加到 system prompt：在 TL;DR 直接回答，围绕关注点组织，字幕未涉及则明确说明，不补字幕外事实。长期总结偏好从 background 的 canonical settings 读取。
+总结 base prompt 面向想在一两分钟内拿到结论的 research 用户：固定以 `## TL;DR` 开头，用 1-3 句话给出核心结论；其后按重要性而不是时间顺序排列要点，每个要点先结论后依据并附一个时间戳。全文 300-600 字，一小时以上的视频不超过 900 字；每段或每个列表项不超过 80 字，不用表格，列表最多两层。关注点条件规则固定写在总结 system prompt 内（位于 `SHARED_RULES` 之前），不再因是否提供 `<focus>` 动态改变 `system` 消息，从而确保同一视频从普通总结切到关注点追问时 `system + <video_title> + <transcript>` 前缀逐字节一致，稳定命中 OpenAI/DeepSeek 的 KV Prefix Cache。长期总结偏好从 background 的 canonical settings 读取。
 
 阅读稿 base prompt 将口播整理为连贯的书面叙述，保留大致展开顺序、论证、操作步骤、重要例子、判断标准和限制条件，去掉口头重复及无关内容；按主题分节，标题写成 `## 标题 [mm:ss]`。篇幅目标是字幕正文的三到五成、全文不超过 6000 字，既防止压缩成摘要，也降低超长视频被输出上限截断的概率。输出只依据字幕，不添加额外知识或分析；遇到依赖画面、图表或操作演示而字幕信息不足时，明确说明缺失，并用已有字幕时间戳引导回看，不推测画面。`intensive` 仍读取同名模型与长期补充要求；Markdown Note 使用独立 base prompt，复用这份配置和同一组共用规则。这些提示词尚未用真实模型验证输出质量。
 
@@ -254,7 +259,7 @@ type ExtensionSettings = {
 
 Options 在启用开关旁及 AI 设置页说明完整字幕、视频信息、相关补充要求及已提交关注点的接收方、默认 AI 视图的自动请求时机、Key 的本地存储/认证用途和用户承担的 API 费用，并链接包内 `privacy.html`。关注点仅在点击总结按钮后提交，编辑本身不发请求，也不保存到设置。Options 中 `generationPromptTemplates.overview` 显示为“总结偏好（长期）”，用于跨视频补充要求；针对单个视频的关键词或问题在 panel 输入。用户主动开启并保存后才启用新安装的 AI；原文阅读与导出无需 Key。`static/privacy.html` 是隐私政策源文件，发布时还需提供内容一致的公开 HTTPS 地址；商店申报文案见 `docs/store-listing.md`。
 
-Options 保留通用设置、AI 生成、导出偏好和关于四个分类，分类导航使用原生 button 与 `aria-current`，表单 label 与控件关联。AI 页按“服务商与凭据”和“长期阅读偏好”分组；外发数据、费用及自动请求时机始终直接可见，详细字段说明可展开。桌面为侧栏加内容布局，窄窗口改为顶部分类栏，模型字段在更窄窗口改单列；所有控件沿用原有 draft/save、provider 隔离和 `live()` binding。
+Options 保留通用设置、AI 生成、导出偏好和关于四个分类，分类导航使用原生 button 与 `aria-current`，表单 label 与控件关联。通用设置与 AI 生成页顶部均提供同步绑定的“启用 AI 生成”开关；AI 页按“服务商与凭据”和“长期阅读偏好”分组，外发数据、费用及自动请求时机始终直接可见，详细字段说明可展开。桌面为侧栏加内容布局，窄窗口改为顶部分类栏，模型字段在更窄窗口改单列；所有控件沿用原有 draft/save、provider 隔离和 `live()` binding。
 
 `mergeSettings()` 的迁移 precedence 必须保持：
 
@@ -303,4 +308,4 @@ Options 使用 `loading | ready | saving | error` 状态机，而不是先放一
 | 路由检测是 800 ms polling | SPA 生命周期测试不要假定同步导航回调 |
 | `human_view` 不等于已验证的人工字幕 | 不要把来源枚举当作者分类 |
 | 自定义 base URL / 任意 OpenAI-compatible endpoint 未实现 | 新 provider 必须通过 catalog adapter、manifest permission 与完整验证接入，不要让用户输入任意 endpoint |
-| 原文搜索、播放行高亮、Planner、dynamic cards 未实现 | 只能作为产品方向或新需求，不能当作回归行为 |
+| 引用回跳原文、Planner、dynamic cards 未实现 | 只能作为产品方向或新需求，不能当作回归行为 |

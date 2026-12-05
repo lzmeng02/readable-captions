@@ -116,15 +116,20 @@ describe("chat completion request bodies", () => {
         });
     });
 
-    it.each(["openai", "deepseek"] as const)("keeps the ordinary full-video payload when %s has no focus or only whitespace", async (provider) => {
+    it.each(["openai", "deepseek"] as const)("keeps the ordinary full-video payload and stable KV cache prefix for %s", async (provider) => {
         const ordinary = await captureBody(provider);
         const whitespace = await captureBody(provider, { ...generationRequest, focus: " \n\t " });
+        const focused = await captureBody(provider, { ...generationRequest, focus: "只关注部署成本" });
         expect(whitespace).toEqual(ordinary);
-        const messages = ordinary.messages as Array<{ role: string; content: string }>;
-        expect(messages[0]?.content.startsWith("你在为做 research 的用户")).toBe(true);
-        expect(messages[0]?.content).not.toContain("<focus>");
-        expect(messages[1]?.content).not.toContain("<focus>");
-        expect(messages[1]?.content.startsWith("<video_title>Video</video_title>\n\n<transcript>\n[00:00] hello\n</transcript>")).toBe(true);
+        const ordinaryMessages = ordinary.messages as Array<{ role: string; content: string }>;
+        const focusedMessages = focused.messages as Array<{ role: string; content: string }>;
+        expect(ordinaryMessages[0]?.content.startsWith("你在为做 research 的用户")).toBe(true);
+        // System prompt and transcript prefix must stay identical between ordinary and focused queries to preserve KV prefix caching.
+        expect(focusedMessages[0]).toEqual(ordinaryMessages[0]);
+        expect(ordinaryMessages[1]?.content).not.toContain("<focus>");
+        const transcriptPrefix = "<video_title>Video</video_title>\n\n<transcript>\n[00:00] hello\n</transcript>";
+        expect(ordinaryMessages[1]?.content.startsWith(transcriptPrefix)).toBe(true);
+        expect(focusedMessages[1]?.content.startsWith(transcriptPrefix)).toBe(true);
     });
 
     it("sends only the title as video metadata", async () => {

@@ -1,5 +1,6 @@
-import type { PanelCallbacks, PanelData, PanelHandle } from "../panel/types";
+import type { PanelCallbacks, PanelData, PanelHandle, PanelUiLanguage } from "../panel/types";
 import type { PlatformTranscriptResult } from "../platforms/types";
+import { createGenerationSessionCache } from "./generation-cache";
 
 export type ContentController = {
     navigate(url: string): Promise<void>;
@@ -15,6 +16,8 @@ export type ContentControllerDeps = {
     loadTranscript(url: string, signal: AbortSignal): Promise<PlatformTranscriptResult>;
     mountPanel(host: HTMLElement, data: PanelData, callbacks: PanelCallbacks): PanelHandle;
     observeDom(listener: () => void): () => void;
+    initialUiLanguage?: PanelUiLanguage;
+    onUiLanguageChange?(language: PanelUiLanguage): void;
 };
 
 type ContentSession = {
@@ -41,6 +44,8 @@ function errorData(error: unknown): PanelData {
 
 export function createContentController(deps: ContentControllerDeps): ContentController {
     let session: ContentSession | null = null;
+    let uiLanguage: PanelUiLanguage = deps.initialUiLanguage ?? "zh";
+    const generationCache = createGenerationSessionCache();
 
     const isActive = (candidate: ContentSession): boolean => (
         session === candidate && !candidate.abort.signal.aborted
@@ -63,6 +68,7 @@ export function createContentController(deps: ContentControllerDeps): ContentCon
     const recoverHost = (): void => {
         const current = session;
         if (!current?.host || !current.panel) return;
+        if (current.host.isConnected === true) return;
 
         const anchor = deps.getAnchor();
         if (!anchor || anchor.contains(current.host)) return;
@@ -101,8 +107,33 @@ export function createContentController(deps: ContentControllerDeps): ContentCon
 
         next.host = deps.ensureHost(anchor);
         next.panel = deps.mountPanel(next.host, next.data, {
+            initialUiLanguage: uiLanguage,
+            onUiLanguageChange(nextLanguage) {
+                if (!isActive(next)) return;
+                uiLanguage = nextLanguage;
+                deps.onUiLanguageChange?.(nextLanguage);
+            },
             onTranscriptChange(result) {
                 if (isActive(next)) next.data = { ...result, status: "ready" };
+            },
+            getCachedGeneration(subtitleUrl, generationSettingsKey) {
+                if (!isActive(next)) return null;
+                return generationCache.get(next.routeKey, subtitleUrl, generationSettingsKey);
+            },
+            onGenerationComplete(subtitleUrl, generationSettingsKey, task, text, focus) {
+                if (!isActive(next)) return;
+                generationCache.setTaskResult(
+                    next.routeKey,
+                    subtitleUrl,
+                    generationSettingsKey,
+                    task,
+                    text,
+                    focus,
+                );
+            },
+            onGenerationCacheClear() {
+                if (!isActive(next)) return;
+                generationCache.clear();
             },
         });
         next.stopObserving = deps.observeDom(recoverHost);

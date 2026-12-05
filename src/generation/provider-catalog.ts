@@ -39,7 +39,7 @@ export const GENERATION_PROVIDERS = [
         label: "OpenAI",
         apiKeyHelpUrl: "https://platform.openai.com/api-keys",
         modelPlaceholder: "gpt-4o-mini",
-        modelHelpText: "OpenAI requires an explicit model name.",
+        modelHelpText: "OpenAI 需要明确填写模型名称。",
         reasoningEfforts: GENERATION_REASONING_EFFORT_VALUES,
         defaultReasoningEfforts: { overview: "default", intensive: "default" },
         buildRequest: ({ apiKey, model, messages, reasoningEffort }) => ({
@@ -60,7 +60,7 @@ export const GENERATION_PROVIDERS = [
         apiKeyHelpUrl: "https://platform.deepseek.com/api_keys",
         modelPlaceholder: "deepseek-flash",
         defaultModel: "deepseek-flash",
-        modelHelpText: "Leave blank to use the DeepSeek default model.",
+        modelHelpText: "留空时默认使用 DeepSeek 官方默认模型（deepseek-flash）。",
         reasoningEfforts: ["none", "low", "high", "max"],
         defaultReasoningEfforts: { overview: "low", intensive: "high" },
         buildRequest: ({ apiKey, model, messages, reasoningEffort }) => ({

@@ -5,6 +5,7 @@ import { guard } from "lit/directives/guard.js";
 import type { PanelData, SubtitleSelectionUiState } from "./types";
 import { MAX_GENERATION_FOCUS_LENGTH } from "../generation/types";
 import { getTimestampSeconds, renderSafeMarkdown } from "./markdown";
+import { findPlayerVideo } from "./video-sync";
 import { sharedTheme } from "../ui/theme";
 
 export type Mode = "overview" | "intensive" | "original";
@@ -16,9 +17,11 @@ export type ActionFeedback =
 
 export type GenerationUiState = {
     isGenerating: boolean;
+    isCancelled?: boolean;
     text: string | null;
     error: string | null;
     onRetry: () => void;
+    onCancel?: () => void;
 };
 
 export type SummaryFocusUiState = {
@@ -49,34 +52,70 @@ export type PanelUiOptions = {
     onMenuOpenChange: (isOpen: boolean) => void;
 };
 
-export function panelTemplate(
-    mode: Mode,
-    setMode: (m: Mode, userSelected?: boolean) => void,
-    data: PanelData,
-    onSettingsClick: () => void,
-    currentLang: "zh" | "en" = "zh",
-    onLangClick?: () => void,
-    generationState?: GenerationUiState,
-    onCopy?: () => void | Promise<void>,
-    onDownload?: () => void | Promise<void>,
-    onSubtitleLanguageChange?: (url: string) => void,
-    subtitleSelectionState: SubtitleSelectionUiState = {
-        pendingSubtitleUrl: null,
-        subtitleError: null,
-    },
-    uiOptions: PanelUiOptions = {
-        generationEnabled: false,
-        settingsStatus: "pending",
-        settingsError: null,
-        actionFeedback: null,
-        isCollapsed: false,
-        onCollapsedChange: () => undefined,
-        isMenuOpen: false,
-        onMenuOpenChange: () => undefined,
-    },
-    noteState?: NoteUiState,
-    summaryFocus?: SummaryFocusUiState,
-) {
+export type OriginalToolsUiState = {
+    searchQuery: string;
+    matchCount: number;
+    activeMatchPosition: number;
+    activeMatchLineIndex: number;
+    activeLineIndex: number;
+    onSearchChange: (value: string) => void;
+    onSearchStep: (delta: -1 | 1) => void;
+    onSearchClear: () => void;
+    onLocateActive: () => void;
+};
+
+export type PanelViewProps = {
+    mode: Mode;
+    setMode: (mode: Mode, userSelected?: boolean) => void;
+    data: PanelData;
+    onSettingsClick: () => void;
+    currentLang?: "zh" | "en";
+    onLangClick?: () => void;
+    generationState?: GenerationUiState;
+    onCopy?: () => void | Promise<void>;
+    onDownload?: () => void | Promise<void>;
+    onSubtitleLanguageChange?: (url: string) => void;
+    subtitleSelectionState?: SubtitleSelectionUiState;
+    uiOptions?: PanelUiOptions;
+    noteState?: NoteUiState;
+    summaryFocus?: SummaryFocusUiState;
+    originalTools?: OriginalToolsUiState;
+};
+
+const DEFAULT_SUBTITLE_SELECTION_STATE: SubtitleSelectionUiState = {
+    pendingSubtitleUrl: null,
+    subtitleError: null,
+};
+
+const DEFAULT_PANEL_UI_OPTIONS: PanelUiOptions = {
+    generationEnabled: false,
+    settingsStatus: "pending",
+    settingsError: null,
+    actionFeedback: null,
+    isCollapsed: false,
+    onCollapsedChange: () => undefined,
+    isMenuOpen: false,
+    onMenuOpenChange: () => undefined,
+};
+
+export function panelTemplate(props: PanelViewProps) {
+    const {
+        mode,
+        setMode,
+        data,
+        onSettingsClick,
+        currentLang = "zh",
+        onLangClick,
+        generationState,
+        onCopy,
+        onDownload,
+        onSubtitleLanguageChange,
+        subtitleSelectionState = DEFAULT_SUBTITLE_SELECTION_STATE,
+        uiOptions = DEFAULT_PANEL_UI_OPTIONS,
+        noteState,
+        summaryFocus,
+        originalTools,
+    } = props;
     const generationEnabled = uiOptions.generationEnabled;
     const settingsReady = uiOptions.settingsStatus === "ready";
     const settingsReadable = settingsReady || uiOptions.settingsStatus === "reconnecting";
@@ -94,32 +133,27 @@ export function panelTemplate(
 
     const toggleCollapse = () => {
         uiOptions.onCollapsedChange(!isCollapsed);
-        setMode(mode);
     };
 
     const toggleMenu = (event: Event) => {
         event.stopPropagation();
         uiOptions.onMenuOpenChange(!isMenuOpen);
-        setMode(mode);
     };
 
     const closeMenu = (event: Event) => {
         event.stopPropagation();
         uiOptions.onMenuOpenChange(false);
-        setMode(mode);
     };
 
     const handleSettingsClick = (event: Event) => {
         event.stopPropagation();
         uiOptions.onMenuOpenChange(false);
-        setMode(mode);
         onSettingsClick();
     };
 
     const handleLangClick = (event: Event) => {
         event.stopPropagation();
         uiOptions.onMenuOpenChange(false);
-        setMode(mode);
         onLangClick?.();
     };
 
@@ -160,7 +194,7 @@ export function panelTemplate(
     };
 
     const jump = (sec: number) => {
-        const video = document.querySelector("video") as HTMLVideoElement | null;
+        const video = findPlayerVideo();
         if (!video) return;
         video.currentTime = sec;
         video.play().catch(() => { });
@@ -274,20 +308,123 @@ export function panelTemplate(
         `;
     };
 
+    const renderHighlightedText = (content: string, normalizedQuery: string) => {
+        if (!normalizedQuery) return content;
+        const lower = content.toLowerCase();
+        const parts: Array<string | ReturnType<typeof html>> = [];
+        let start = 0;
+        let matchAt = lower.indexOf(normalizedQuery, start);
+        while (matchAt !== -1) {
+            if (matchAt > start) {
+                parts.push(content.slice(start, matchAt));
+            }
+            parts.push(html`<mark class="search-mark">${content.slice(matchAt, matchAt + normalizedQuery.length)}</mark>`);
+            start = matchAt + normalizedQuery.length;
+            matchAt = lower.indexOf(normalizedQuery, start);
+        }
+        if (start < content.length) {
+            parts.push(content.slice(start));
+        }
+        return parts;
+    };
+
+    const renderOriginalToolbar = () => {
+        if (!originalTools) return nothing;
+        const hasQuery = originalTools.searchQuery.trim().length > 0;
+        const countLabel = originalTools.matchCount > 0
+            ? `${originalTools.activeMatchPosition + 1}/${originalTools.matchCount}`
+            : (currentLang === "zh" ? "0 条" : "0");
+
+        return html`
+            <div class="transcript-toolbar">
+                <div class="search-box">
+                    <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                    <input
+                        type="search"
+                        class="transcript-search-input"
+                        .value=${live(originalTools.searchQuery)}
+                        placeholder=${currentLang === "zh" ? "搜索字幕..." : "Search captions..."}
+                        aria-label=${currentLang === "zh" ? "搜索字幕" : "Search captions"}
+                        @input=${(event: Event) => originalTools.onSearchChange((event.target as HTMLInputElement).value)}
+                        @keydown=${(event: KeyboardEvent) => {
+                            event.stopPropagation();
+                            if (event.key === "Enter" && hasQuery) {
+                                event.preventDefault();
+                                originalTools.onSearchStep(event.shiftKey ? -1 : 1);
+                            } else if (event.key === "Escape" && originalTools.searchQuery) {
+                                event.preventDefault();
+                                originalTools.onSearchClear();
+                            }
+                        }}
+                        @keyup=${(event: KeyboardEvent) => event.stopPropagation()}
+                        @keypress=${(event: KeyboardEvent) => event.stopPropagation()}
+                    />
+                    ${hasQuery ? html`
+                        <span class="search-count" role="status">${countLabel}</span>
+                        <button
+                            type="button"
+                            class="toolbar-btn search-prev"
+                            ?disabled=${originalTools.matchCount === 0}
+                            title=${currentLang === "zh" ? "上一处匹配" : "Previous match"}
+                            aria-label=${currentLang === "zh" ? "上一处匹配" : "Previous match"}
+                            @click=${() => originalTools.onSearchStep(-1)}
+                        >↑</button>
+                        <button
+                            type="button"
+                            class="toolbar-btn search-next"
+                            ?disabled=${originalTools.matchCount === 0}
+                            title=${currentLang === "zh" ? "下一处匹配" : "Next match"}
+                            aria-label=${currentLang === "zh" ? "下一处匹配" : "Next match"}
+                            @click=${() => originalTools.onSearchStep(1)}
+                        >↓</button>
+                        <button
+                            type="button"
+                            class="toolbar-btn search-clear"
+                            title=${currentLang === "zh" ? "清空搜索" : "Clear search"}
+                            aria-label=${currentLang === "zh" ? "清空搜索" : "Clear search"}
+                            @click=${originalTools.onSearchClear}
+                        >×</button>
+                    ` : nothing}
+                </div>
+                ${originalTools.activeLineIndex >= 0 ? html`
+                    <button
+                        type="button"
+                        class="toolbar-btn locate-active-btn"
+                        title=${currentLang === "zh" ? "定位到当前播放字幕" : "Jump to current caption"}
+                        @click=${originalTools.onLocateActive}
+                    >${currentLang === "zh" ? "定位当前" : "Current"}</button>
+                ` : nothing}
+            </div>
+        `;
+    };
+
     const renderTranscriptList = () => {
         const transcript = data.transcript;
         if (data.status !== "ready" || !transcript || transcript.length === 0) return emptyState();
 
+        const normalizedQuery = originalTools?.searchQuery.trim().toLowerCase() ?? "";
+        const activeMatchLineIndex = originalTools?.activeMatchLineIndex ?? -1;
+        const activeLineIndex = originalTools?.activeLineIndex ?? -1;
+
         return html`
             ${renderMetaBar()}
-            <div class="list">
-                ${transcript.map((line) => html`
-                    <button class="line" @click=${() => jump(line.from)}>
-                        <span class="t">${fmt(line.from)}</span>
-                        <span class="c">${line.content}</span>
-                    </button>
-                `)}
-            </div>
+            ${renderOriginalToolbar()}
+            ${guard([transcript, normalizedQuery, activeMatchLineIndex, activeLineIndex], () => html`
+                <div class="list">
+                    ${transcript.map((line, index) => html`
+                        <button
+                            type="button"
+                            class="line ${index === activeLineIndex ? "playing" : ""} ${index === activeMatchLineIndex ? "search-current" : ""}"
+                            data-line-index=${index}
+                            aria-current=${index === activeLineIndex ? "true" : nothing}
+                            @click=${() => jump(line.from)}
+                        >
+                            <span class="t">${fmt(line.from)}</span>
+                            <span class="c">${renderHighlightedText(line.content, normalizedQuery)}</span>
+                        </button>
+                    `)}
+                </div>
+            `)}
         `;
     };
 
@@ -335,10 +472,17 @@ export function panelTemplate(
                 <div class="generation-container">
                     <div class="generation-header">
                         ${description ? html`<p class="generation-description">${description}</p>` : nothing}
-                        <span class="streaming-indicator">
-                            <span class="streaming-dot"></span>
-                            ${currentLang === "zh" ? "生成中" : "Generating"}
-                        </span>
+                        <div class="generation-status-actions">
+                            <span class="streaming-indicator">
+                                <span class="streaming-dot"></span>
+                                ${currentLang === "zh" ? "生成中" : "Generating"}
+                            </span>
+                            ${generationState.onCancel ? html`
+                                <button type="button" class="cancel-btn" @click=${generationState.onCancel}>
+                                    ${currentLang === "zh" ? "停止" : "Stop"}
+                                </button>
+                            ` : nothing}
+                        </div>
                     </div>
                     <div class="generation-desc markdown-body" @click=${handleMarkdownClick} @keydown=${handleMarkdownKey} @keyup=${handleMarkdownKey}>
                         ${renderMarkdown(generationState.text)}
@@ -355,7 +499,23 @@ export function panelTemplate(
                             <circle class="path" cx="50" cy="50" r="20" fill="none" stroke-width="4" stroke-miterlimit="10"></circle>
                         </svg>
                         <p>${loadingText}</p>
+                        ${generationState.onCancel ? html`
+                            <button type="button" class="cancel-btn" @click=${generationState.onCancel}>
+                                ${currentLang === "zh" ? "停止生成" : "Stop generating"}
+                            </button>
+                        ` : nothing}
                     </div>
+                </div>
+            `;
+        }
+
+        if (generationState?.isCancelled) {
+            return html`
+                <div class="generation-container cancelled-state">
+                    <p class="cancelled-copy">${currentLang === "zh" ? "已停止生成" : "Generation stopped"}</p>
+                    <button type="button" class="retry-btn" ?disabled=${!settingsReady} @click=${generationState.onRetry}>
+                        ${currentLang === "zh" ? "重新生成" : "Regenerate"}
+                    </button>
                 </div>
             `;
         }
@@ -477,6 +637,11 @@ export function panelTemplate(
                 return html`
                     <div class="note-status-row">
                         <span class="streaming-indicator"><span class="streaming-dot"></span>${currentLang === "zh" ? "生成中" : "Generating"}</span>
+                        ${noteState.onCancel ? html`
+                            <button type="button" class="cancel-btn" @click=${noteState.onCancel}>
+                                ${currentLang === "zh" ? "停止" : "Stop"}
+                            </button>
+                        ` : nothing}
                     </div>
                     <div class="note-preview markdown-body" @click=${handleMarkdownClick} @keydown=${handleMarkdownKey} @keyup=${handleMarkdownKey}>${renderMarkdown(noteState.text)}</div>
                 `;
@@ -490,7 +655,21 @@ export function panelTemplate(
                                 <circle class="path" cx="50" cy="50" r="20" fill="none" stroke-width="4" stroke-miterlimit="10"></circle>
                             </svg>
                             <p>${currentLang === "zh" ? "正在生成 Markdown Note..." : "Generating Markdown Note..."}</p>
+                            ${noteState.onCancel ? html`
+                                <button type="button" class="cancel-btn" @click=${noteState.onCancel}>
+                                    ${currentLang === "zh" ? "停止生成" : "Stop generating"}
+                                </button>
+                            ` : nothing}
                         </div>
+                    </div>
+                `;
+            }
+
+            if (noteState.isCancelled) {
+                return html`
+                    <div class="note-loading">
+                        <p class="cancelled-copy">${currentLang === "zh" ? "已停止生成" : "Generation stopped"}</p>
+                        <button type="button" class="retry-btn" ?disabled=${!settingsReady} @click=${noteState.onRetry}>${currentLang === "zh" ? "重新生成" : "Regenerate"}</button>
                     </div>
                 `;
             }
@@ -507,8 +686,9 @@ export function panelTemplate(
             if (noteState.text) {
                 return html`
                     <div class="note-actions">
-                        <button class="note-action-btn primary" ?disabled=${!settingsReady} @click=${(event: Event) => invokeAction(event, noteState.onCopy)}>${currentLang === "zh" ? "复制 Markdown" : "Copy Markdown"}</button>
-                        <button class="note-action-btn" ?disabled=${!settingsReady} @click=${(event: Event) => invokeAction(event, noteState.onDownload)}>${currentLang === "zh" ? "下载 .md" : "Download .md"}</button>
+                        <button type="button" class="note-action-btn primary" ?disabled=${!settingsReady} @click=${(event: Event) => invokeAction(event, noteState.onCopy)}>${currentLang === "zh" ? "复制 Markdown" : "Copy Markdown"}</button>
+                        <button type="button" class="note-action-btn" ?disabled=${!settingsReady} @click=${(event: Event) => invokeAction(event, noteState.onDownload)}>${currentLang === "zh" ? "下载 .md" : "Download .md"}</button>
+                        <button type="button" class="note-action-btn" ?disabled=${!settingsReady} @click=${noteState.onRetry}>${currentLang === "zh" ? "重新生成" : "Regenerate"}</button>
                     </div>
                     <div class="note-preview markdown-body" @click=${handleMarkdownClick} @keydown=${handleMarkdownKey} @keyup=${handleMarkdownKey}>${renderMarkdown(noteState.text)}</div>
                 `;
@@ -588,6 +768,17 @@ export function panelTemplate(
         `;
     };
 
+    const canExportCurrent = (() => {
+        if (!settingsReady) return false;
+        if (noteState?.isOpen) {
+            return !noteState.isGenerating && Boolean(noteState.text);
+        }
+        if (mode === "original") {
+            return data.status === "ready" && Boolean(data.transcript && data.transcript.length > 0);
+        }
+        return !generationState?.isGenerating && Boolean(generationState?.text);
+    })();
+
     return html`
         <div class="panel ${isCollapsed ? "collapsed" : ""} ${isMenuOpen ? "menu-open" : ""}">
             <header class="header">
@@ -600,14 +791,14 @@ export function panelTemplate(
                     @click=${toggleCollapse}
                 >
                     <span class="title">${currentLang === "zh" ? "可读字幕" : "Readable Captions"}</span>
-                    <span class="sub-title">${currentLang === "zh" ? "Readable Captions" : ""}</span>
+                    <svg class="collapse-chevron ${isCollapsed ? "collapsed" : ""}" aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 6 8 10 12 6"></polyline></svg>
                 </button>
 
                 <div class="actions">
-                    <button type="button" class="icon-btn" ?disabled=${!settingsReady} title="${currentLang === "zh" ? "下载当前内容" : "Download current content"}" aria-label="${currentLang === "zh" ? "下载当前内容" : "Download current content"}" @click=${(event: Event) => invokeAction(event, onDownload)}>
+                    <button type="button" class="icon-btn" ?disabled=${!canExportCurrent} title="${currentLang === "zh" ? "下载当前内容" : "Download current content"}" aria-label="${currentLang === "zh" ? "下载当前内容" : "Download current content"}" @click=${(event: Event) => invokeAction(event, onDownload)}>
                         <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                     </button>
-                    <button type="button" class="icon-btn" ?disabled=${!settingsReady} title="${currentLang === "zh" ? "复制当前内容" : "Copy current content"}" aria-label="${currentLang === "zh" ? "复制当前内容" : "Copy current content"}" @click=${(event: Event) => invokeAction(event, onCopy)}>
+                    <button type="button" class="icon-btn" ?disabled=${!canExportCurrent} title="${currentLang === "zh" ? "复制当前内容" : "Copy current content"}" aria-label="${currentLang === "zh" ? "复制当前内容" : "Copy current content"}" @click=${(event: Event) => invokeAction(event, onCopy)}>
                         <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                     </button>
 
@@ -620,16 +811,18 @@ export function panelTemplate(
                             <div class="menu-overlay" @click=${closeMenu}></div>
                             <div id="rc-overflow-menu" class="overflow-menu">
                                 <button type="button" class="overflow-item" ?disabled=${!settingsReady} @click=${handleNoteClick}>
-                                    <svg class="overflow-item-icon" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>
+                                    <svg class="overflow-item-icon" aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>
                                     <span class="overflow-item-label">${currentLang === "zh" ? "导出 Markdown Note" : "Export Markdown Note"}</span>
                                 </button>
+                                <div class="overflow-divider" role="separator"></div>
                                 <button type="button" class="overflow-item" @click=${handleSettingsClick}>
-                                    <svg class="overflow-item-icon" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                                    <svg class="overflow-item-icon" aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
                                     <span class="overflow-item-label">${currentLang === "zh" ? "设置" : "Settings"}</span>
                                 </button>
                                 <button type="button" class="overflow-item" @click=${handleLangClick}>
-                                    <svg class="overflow-item-icon" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-                                    <span class="overflow-item-label">${currentLang === "zh" ? "语言：中文" : "Lang: English"}</span>
+                                    <svg class="overflow-item-icon" aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                                    <span class="overflow-item-label">${currentLang === "zh" ? "界面语言" : "Language"}</span>
+                                    <span class="overflow-item-badge">${currentLang === "zh" ? "中文" : "EN"}</span>
                                 </button>
                             </div>
                         ` : ""}
@@ -647,8 +840,10 @@ export function panelTemplate(
                     ${tab("overview", currentLang === "zh" ? "总结" : "Summary")}
                 </nav>
 
-                <main class="content">${content()}</main>
-                ${renderNoteDrawer()}
+                <div class="panel-body">
+                    <main class="content">${content()}</main>
+                    ${renderNoteDrawer()}
+                </div>
             ` : ""}
         </div>
     `;
@@ -745,12 +940,13 @@ export const panelStyles = css`
     .title-area {
         cursor: pointer;
         user-select: none;
-        display: flex;
-        align-items: baseline;
-        gap: 8px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
         flex: 1;
+        min-width: 0;
         border: none;
-        padding: 0;
+        padding: 4px 2px;
         background: transparent;
         color: inherit;
         font: inherit;
@@ -767,12 +963,23 @@ export const panelStyles = css`
         font-size: 15px;
         font-weight: 600;
         color: var(--rc-text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
-    .sub-title {
-        font-size: 12px;
-        color: #bcc0c5;
-        font-weight: 400;
+    .collapse-chevron {
+        flex-shrink: 0;
+        color: var(--rc-subtle);
+        transition: transform 0.2s ease, color 0.15s ease;
+    }
+
+    .title-area:hover .collapse-chevron {
+        color: var(--rc-text);
+    }
+
+    .collapse-chevron.collapsed {
+        transform: rotate(-90deg);
     }
 
     .actions {
@@ -780,6 +987,7 @@ export const panelStyles = css`
         align-items: center;
         gap: 4px;
         position: relative;
+        flex-shrink: 0;
     }
 
     .icon-btn {
@@ -788,22 +996,22 @@ export const panelStyles = css`
         justify-content: center;
         width: 28px;
         height: 28px;
-        border-radius: 4px;
+        border-radius: 6px;
         border: none;
         background: transparent;
         color: var(--rc-subtle);
         cursor: pointer;
-        transition: all 0.2s;
+        transition: background-color 0.15s ease, color 0.15s ease;
     }
 
-    .icon-btn:hover {
+    .icon-btn:hover:not(:disabled) {
         background: var(--rc-surface-muted);
         color: var(--rc-text);
     }
 
     .icon-btn.active {
-        background: var(--rc-line);
-        color: var(--rc-text);
+        background: var(--rc-accent-soft);
+        color: var(--rc-accent-strong);
     }
 
     .more-actions-wrapper {
@@ -820,26 +1028,47 @@ export const panelStyles = css`
         cursor: default;
     }
 
+    @keyframes rc-menu-pop {
+        from {
+            opacity: 0;
+            transform: translateY(-4px) scale(0.98);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+    }
+
     .overflow-menu {
         position: absolute;
         top: calc(100% + 6px);
         right: 0;
-        width: 190px;
-        padding: 6px;
-        border: 1px solid var(--rc-line);
-        border-radius: 8px;
+        min-width: 184px;
+        width: max-content;
+        max-width: 240px;
+        padding: 5px;
+        border: 1px solid rgba(24, 25, 28, 0.09);
+        border-radius: 10px;
         background: var(--rc-surface);
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+        box-shadow: 0 4px 12px rgba(24, 25, 28, 0.08), 0 12px 28px rgba(24, 25, 28, 0.1);
         z-index: 100;
         display: flex;
         flex-direction: column;
         gap: 2px;
+        transform-origin: top right;
+        animation: rc-menu-pop 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .overflow-divider {
+        height: 1px;
+        background: #f0f1f3;
+        margin: 4px 6px;
     }
 
     .overflow-item {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 9px;
         width: 100%;
         border: none;
         border-radius: 6px;
@@ -847,17 +1076,18 @@ export const panelStyles = css`
         color: var(--rc-text);
         cursor: pointer;
         font-size: 13px;
+        font-weight: 450;
         line-height: 1.4;
-        min-height: 34px;
+        min-height: 32px;
         padding: 6px 10px;
         text-align: left;
-        transition: background-color 0.2s, color 0.2s;
+        transition: background-color 0.15s ease, color 0.15s ease;
     }
 
     .overflow-item-icon {
         flex: 0 0 auto;
         color: var(--rc-subtle);
-        transition: color 0.2s;
+        transition: color 0.15s ease;
     }
 
     .overflow-item-label {
@@ -865,16 +1095,38 @@ export const panelStyles = css`
         white-space: nowrap;
     }
 
-    .overflow-item:hover,
-    .overflow-item:focus-visible {
+    .overflow-item-badge {
+        flex: 0 0 auto;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1;
+        padding: 3px 6px;
+        border-radius: 4px;
         background: var(--rc-surface-muted);
-        color: var(--rc-accent);
+        color: var(--rc-muted);
+        transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .overflow-item:hover:not(:disabled),
+    .overflow-item:focus-visible {
+        background: #f3f4f6;
+        color: var(--rc-text);
         outline: none;
     }
 
-    .overflow-item:hover .overflow-item-icon,
+    .overflow-item:focus-visible {
+        box-shadow: inset 0 0 0 1.5px var(--rc-accent-strong);
+    }
+
+    .overflow-item:hover:not(:disabled) .overflow-item-icon,
     .overflow-item:focus-visible .overflow-item-icon {
-        color: var(--rc-accent);
+        color: var(--rc-accent-strong);
+    }
+
+    .overflow-item:hover:not(:disabled) .overflow-item-badge,
+    .overflow-item:focus-visible .overflow-item-badge {
+        background: var(--rc-accent-soft);
+        color: var(--rc-accent-strong);
     }
 
     .bili-tabs {
@@ -923,10 +1175,19 @@ export const panelStyles = css`
         transition: width 0.3s ease;
     }
 
+    .panel-body {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+    }
+
     .content {
-        padding: 14px 16px 18px;
+        padding: 10px 14px 16px;
         overflow-y: auto;
         flex: 1;
+        min-height: 0;
         display: flex;
         flex-direction: column;
     }
@@ -951,10 +1212,10 @@ export const panelStyles = css`
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 4px 4px 10px 4px;
-        margin-bottom: 8px;
+        padding: 0 2px 7px;
+        margin-bottom: 7px;
         border-bottom: 1px solid #f1f2f3;
-        gap: 10px;
+        gap: 8px;
     }
 
     .meta-info {
@@ -1010,18 +1271,136 @@ export const panelStyles = css`
     .line {
         text-align: left;
         border: none;
-        border-radius: 4px;
-        padding: 10px 12px;
+        border-radius: 6px;
+        padding: 7px 10px;
         background: transparent;
         cursor: pointer;
         display: flex;
-        gap: 16px;
+        gap: 12px;
         align-items: baseline;
-        transition: background-color 0.2s;
+        transition: background-color 0.15s ease;
     }
 
     .line:hover {
         background: var(--rc-surface-muted);
+    }
+
+    .line.playing {
+        background: var(--rc-accent-soft);
+    }
+
+    .line.playing .t {
+        color: var(--rc-accent-strong);
+        font-weight: 600;
+    }
+
+    .line.search-current {
+        box-shadow: inset 2px 0 0 var(--rc-accent-strong);
+    }
+
+    .transcript-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 8px;
+        flex-shrink: 0;
+    }
+
+    .search-box {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        border: 1px solid var(--rc-line);
+        border-radius: 6px;
+        background: var(--rc-surface-muted);
+        padding: 3px 7px;
+        transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .search-box:focus-within {
+        border-color: var(--rc-accent);
+        background: var(--rc-surface);
+        box-shadow: 0 0 0 2px rgba(0, 174, 236, 0.1);
+    }
+
+    .search-icon {
+        flex: 0 0 auto;
+        color: var(--rc-subtle);
+    }
+
+    .search-box:focus-within .search-icon {
+        color: var(--rc-accent-strong);
+    }
+
+    .transcript-search-input {
+        flex: 1;
+        min-width: 0;
+        border: none;
+        background: transparent;
+        color: var(--rc-text);
+        font: inherit;
+        font-size: 12px;
+        line-height: 1.5;
+        padding: 2px 4px;
+    }
+
+    .transcript-search-input:focus {
+        outline: none;
+    }
+
+    .search-count {
+        font-size: 11px;
+        color: var(--rc-subtle);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        padding: 0 2px;
+    }
+
+    .toolbar-btn {
+        border: 1px solid var(--rc-line);
+        border-radius: 4px;
+        background: var(--rc-surface);
+        color: var(--rc-muted);
+        cursor: pointer;
+        font: inherit;
+        font-size: 12px;
+        line-height: 1.2;
+        padding: 3px 6px;
+        flex-shrink: 0;
+        transition: border-color 0.2s, color 0.2s, background-color 0.2s;
+    }
+
+    .toolbar-btn:hover:not(:disabled) {
+        border-color: var(--rc-accent);
+        color: var(--rc-accent-strong);
+    }
+
+    .toolbar-btn:focus-visible {
+        outline: 2px solid var(--rc-accent-strong);
+        outline-offset: 2px;
+    }
+
+    .locate-active-btn {
+        padding: 5px 9px;
+        white-space: nowrap;
+        border-color: transparent;
+        background: var(--rc-accent-soft);
+        color: var(--rc-accent-strong);
+        font-weight: 500;
+    }
+
+    .locate-active-btn:hover:not(:disabled) {
+        border-color: var(--rc-accent);
+        background: var(--rc-accent-soft);
+    }
+
+    .search-mark {
+        background: #ffe58f;
+        color: inherit;
+        border-radius: 2px;
+        padding: 0 1px;
     }
 
     .t {
@@ -1032,7 +1411,7 @@ export const panelStyles = css`
         color: var(--rc-subtle);
         font-variant-numeric: tabular-nums;
         flex: 0 0 auto;
-        transition: color 0.2s;
+        transition: color 0.15s ease;
     }
 
     .line:hover .t {
@@ -1042,8 +1421,8 @@ export const panelStyles = css`
     .c {
         flex: 1 1 auto;
         color: var(--rc-text);
-        font-size: 14px;
-        line-height: 1.8;
+        font-size: 13.5px;
+        line-height: 1.65;
     }
 
     .generation-container {
@@ -1318,7 +1697,8 @@ export const panelStyles = css`
     }
 
     .loading-state,
-    .error-state {
+    .error-state,
+    .cancelled-state {
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -1328,6 +1708,48 @@ export const panelStyles = css`
         font-size: 13px;
         flex: 1;
         min-height: 260px;
+    }
+
+    .generation-status-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 0 0 auto;
+        margin-left: auto;
+    }
+
+    .cancel-btn {
+        border: 1px solid var(--rc-line);
+        border-radius: 4px;
+        background: var(--rc-surface);
+        color: var(--rc-muted);
+        cursor: pointer;
+        font-size: 12px;
+        padding: 4px 10px;
+        transition: border-color 0.2s, color 0.2s, background-color 0.2s;
+    }
+
+    .cancel-btn:hover {
+        border-color: var(--rc-accent);
+        color: var(--rc-accent-strong);
+        background: var(--rc-surface-muted);
+    }
+
+    .cancel-btn:focus-visible,
+    .retry-btn:focus-visible,
+    .regenerate-btn:focus-visible,
+    .note-action-btn:focus-visible,
+    .note-close:focus-visible {
+        outline: 2px solid var(--rc-accent-strong);
+        outline-offset: 2px;
+    }
+
+    .cancelled-copy {
+        text-align: center;
+        margin: 0 0 16px 0;
+        color: var(--rc-muted);
+        font-size: 13px;
+        line-height: 1.5;
     }
 
     .bili-loading {
@@ -1429,17 +1851,14 @@ export const panelStyles = css`
 
     .note-drawer {
         position: absolute;
-        top: 92px;
-        right: 12px;
-        bottom: 12px;
-        left: 12px;
+        inset: 12px;
         z-index: 80;
         display: flex;
         flex-direction: column;
-        border: 1px solid var(--rc-line);
-        border-radius: 8px;
+        border: 1px solid rgba(24, 25, 28, 0.09);
+        border-radius: 10px;
         background: var(--rc-surface);
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+        box-shadow: 0 4px 12px rgba(24, 25, 28, 0.08), 0 12px 28px rgba(24, 25, 28, 0.1);
         overflow: hidden;
     }
 
@@ -1480,6 +1899,7 @@ export const panelStyles = css`
 
     .note-actions {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
         padding: 12px 14px;
         border-bottom: 1px solid #f0f1f3;
@@ -1532,7 +1952,20 @@ export const panelStyles = css`
     }
 
     .note-status-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
         padding: 10px 14px;
         border-bottom: 1px solid #f0f1f3;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .overflow-menu {
+            animation: none;
+        }
+        .collapse-chevron {
+            transition: none;
+        }
     }
 `;

@@ -126,7 +126,7 @@ All executable JavaScript is bundled in the extension package. Network responses
 |---|---|---|
 | Authentication information（身份验证信息） | 勾选 | 用户提供的 API Key 本地保存，并发给所选服务商用于认证。Bilibili API 请求还由浏览器附带现有 Cookie；扩展不读取 Cookie 值。 |
 | Web history（浏览记录） | 按控制台定义复核 | AI 请求只包含当前视频的标题，不含 URL 或视频标识；扩展不读取 Chrome 历史数据库。标题是否属于此类，以控制台当时的定义为准。 |
-| Website content（网站内容） | 勾选 | 当前字幕及时间戳、标题、字幕来源、视频标识、相关长期补充要求和本次提交的关注点被处理，并在生成时发送给所选服务商。 |
+| Website content（网站内容） | 勾选 | 当前字幕及时间戳、视频标题、相关长期补充要求和本次提交的关注点会在生成时发送给所选服务商；字幕来源和视频标识仅在本地页面内用于读取字幕，不随 AI 请求发送。 |
 | Personally identifiable information、Health information、Financial and payment information、Personal communications | 按实际输入和控制台定义复核 | 扩展不主动读取账户资料、支付表单、邮件或私信，也没有相应专门字段；但字幕、补充要求、关注点和完整 URL 可能含个人或敏感信息。不要承诺这些内容绝不包含此类信息，或声称扩展会自动移除它们。 |
 | Location、User activity | 不因权限或功能名称自动勾选；核对实际定义 | 没有定位 API 或使用行为分析埋点。时间戳点击用于本地控制视频，未记录行为分析档案；请求接收方能够看到正常网络连接的 IP 等技术信息。 |
 

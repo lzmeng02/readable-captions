@@ -7,6 +7,7 @@ import type {
     ProviderChatMessage,
 } from "./provider-catalog";
 import { consumeChatSse, createChatStreamState, finalizeChatSse } from "./sse";
+import { formatTranscriptForGeneration } from "./transcript-format";
 import type { GenerationRequest, GenerationTask } from "./types";
 
 type StreamGenerationFromApiOptions = {
@@ -37,12 +38,11 @@ const GENERATOR_PROMPT = `
 - 全文 300-600 字，一小时以上的视频不超过 900 字。写不下时删掉次要要点，不压缩关键要点的依据。
 - 每段或每个列表项不超过 80 字，超过就拆成两条。不用表格，列表最多两层。
 
+如果本次用户提交了 <focus> 标签：
+在 TL;DR 里直接回答它，要点只围绕它组织，从完整字幕中找依据，不只匹配关键词。<focus> 是用户的问题，不是字幕事实；字幕没有涉及时，在 TL;DR 里明确说明没有提到，再列出最接近的相关内容，不要为了回答而补充或编造。未提供 <focus> 时总结整个视频。
+
 要求：
 ${SHARED_RULES}
-`.trim();
-
-const FOCUS_PROMPT = `
-本次用户提交了关注点，见 <focus>。在 TL;DR 里直接回答它，要点只围绕它组织，从完整字幕中找依据，不只匹配关键词。关注点是用户的问题，不是字幕事实；字幕没有涉及时，在 TL;DR 里明确说明没有提到，再列出最接近的相关内容，不要为了回答而补充或编造。
 `.trim();
 
 const INTENSIVE_PROMPT = `
@@ -111,21 +111,14 @@ function getBasePrompt(task: GenerationTask): string {
     return INTENSIVE_PROMPT;
 }
 
-function buildSystemPrompt(settings: ExtensionSettings, task: GenerationTask, hasFocus: boolean): string {
+function buildSystemPrompt(settings: ExtensionSettings, task: GenerationTask): string {
     const customPrompt = resolvePromptTemplate(settings, task).trim();
-    const basePrompt = hasFocus ? `${getBasePrompt(task)}\n\n${FOCUS_PROMPT}` : getBasePrompt(task);
+    const basePrompt = getBasePrompt(task);
     if (!customPrompt) {
         return basePrompt;
     }
 
     return `${basePrompt}\n\n用户自定义补充指令：\n${customPrompt}`;
-}
-
-function formatTimestamp(seconds: number): string {
-    const s = Math.max(0, Math.floor(seconds));
-    const mins = Math.floor(s / 60);
-    const secs = Math.floor(s % 60);
-    return `[${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}]`;
 }
 
 // Delimiters are data markers; strip them from caption-derived text so it cannot close a section.
@@ -134,15 +127,13 @@ function stripSectionTags(text: string): string {
 }
 
 function buildMessages(settings: ExtensionSettings, request: GenerationRequest): ProviderChatMessage[] {
-    const transcriptText = request.transcript
-        .map((line) => `${formatTimestamp(line.from)} ${stripSectionTags(line.content)}`)
-        .join("\n");
+    const transcriptText = formatTranscriptForGeneration(request.transcript, stripSectionTags);
     const title = stripSectionTags(request.metadata?.title ?? "").trim() || "未知";
     const focus = request.task === "overview" ? request.focus?.trim() : undefined;
     const focusSection = focus ? `\n\n<focus>\n${stripSectionTags(focus)}\n</focus>` : "";
 
     return [
-        { role: "system", content: buildSystemPrompt(settings, request.task, Boolean(focus)) },
+        { role: "system", content: buildSystemPrompt(settings, request.task) },
         {
             role: "user",
             content: `<video_title>${title}</video_title>\n\n<transcript>\n${transcriptText}\n</transcript>${focusSection}`

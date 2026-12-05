@@ -21,6 +21,11 @@ import { normalizeBilibiliTranscript } from "../platforms/bilibili/normalize";
 import type { PanelCallbacks, PanelData, PanelHandle } from "./types";
 import { createRenderScheduler } from "./render-scheduler";
 import { extractVideoTitle } from "./title-utils";
+import {
+    attachVideoTimeSync,
+    findActiveTranscriptIndex,
+    findTranscriptMatchIndices,
+} from "./video-sync";
 
 const cleanupKey = Symbol("rcPanelCleanup");
 const ACTION_FEEDBACK_DURATION_MS = 2500;
@@ -32,6 +37,7 @@ type HostWithCleanup = HTMLElement & {
 type GenerationState = {
     text: string | null;
     isGenerating: boolean;
+    isCancelled: boolean;
     error: string | null;
     activeAbort: AbortController | null;
     requestVersion: number;
@@ -55,6 +61,7 @@ function createGenerationState(): GenerationState {
     return {
         text: null,
         isGenerating: false,
+        isCancelled: false,
         error: null,
         activeAbort: null,
         requestVersion: 0,
@@ -101,7 +108,7 @@ export function mountPanel(
     let generationEnabled = false;
     let generationSettingsKey = "";
     let hasUserSelectedMode = false;
-    let uiLanguage: "zh" | "en" = "zh";
+    let uiLanguage: "zh" | "en" = callbacks.initialUiLanguage ?? "zh";
     let isDisposed = false;
     let isNoteOpen = false;
     let isMenuOpen = false;
@@ -116,6 +123,11 @@ export function mountPanel(
     let overviewFocusDraft = "";
     let overviewFocus = "";
     let isSummaryFocusOpen = true;
+    let searchQuery = "";
+    let searchMatches: number[] = [];
+    let activeMatchPosition = 0;
+    let activeLineIndex = -1;
+    let isSyncingSilently = false;
 
     const generationStates: Record<GenerationTask, GenerationState> = {
         overview: createGenerationState(),
@@ -145,6 +157,7 @@ export function mountPanel(
         activeAbort?.abort();
         state.text = null;
         state.isGenerating = false;
+        state.isCancelled = false;
         state.error = null;
     };
 
@@ -158,6 +171,49 @@ export function mountPanel(
         overviewFocusDraft = "";
         overviewFocus = "";
         isSummaryFocusOpen = true;
+    };
+
+    const resetOriginalSearch = (): void => {
+        searchQuery = "";
+        searchMatches = [];
+        activeMatchPosition = 0;
+    };
+
+    const recomputeSearchMatches = (): void => {
+        searchMatches = findTranscriptMatchIndices(data.transcript, searchQuery);
+        activeMatchPosition = searchMatches.length > 0
+            ? Math.min(activeMatchPosition, searchMatches.length - 1)
+            : 0;
+    };
+
+    const scrollTranscriptLine = (lineIndex: number): void => {
+        if (lineIndex < 0) return;
+        const row = shadow.querySelector<HTMLButtonElement>(`button.line[data-line-index="${lineIndex}"]`);
+        row?.scrollIntoView?.({ block: "nearest" });
+    };
+
+    const handleSearchChange = (value: string): void => {
+        if (isDisposed) return;
+        searchQuery = value;
+        activeMatchPosition = 0;
+        recomputeSearchMatches();
+        renderPanel();
+        if (searchMatches.length > 0) {
+            scrollTranscriptLine(searchMatches[0]!);
+        }
+    };
+
+    const handleSearchStep = (delta: -1 | 1): void => {
+        if (isDisposed || searchMatches.length === 0) return;
+        activeMatchPosition = (activeMatchPosition + delta + searchMatches.length) % searchMatches.length;
+        renderPanel();
+        scrollTranscriptLine(searchMatches[activeMatchPosition]!);
+    };
+
+    const handleSearchClear = (): void => {
+        if (isDisposed) return;
+        resetOriginalSearch();
+        renderPanel();
     };
 
     const clearActionFeedback = (invalidate = true): void => {
@@ -188,6 +244,7 @@ export function mountPanel(
         state.activeAbort = null;
         activeAbort?.abort();
         state.isGenerating = true;
+        state.isCancelled = false;
         state.text = null;
         state.error = null;
         renderPanel();
@@ -218,6 +275,15 @@ export function mountPanel(
                 state.text = fullText;
                 state.isGenerating = false;
                 state.activeAbort = null;
+                if (generationSettingsKey) {
+                    callbacks.onGenerationComplete?.(
+                        data.subtitleUrl ?? "",
+                        generationSettingsKey,
+                        task,
+                        fullText,
+                        task === "overview" ? overviewFocus : undefined,
+                    );
+                }
                 if (isGenerationTaskVisible(task)) {
                     generationRenderScheduler.flush();
                     if (restoreFocus) shadow.querySelector<HTMLButtonElement>(".summary-focus-toggle")?.focus({ preventScroll: true });
@@ -243,6 +309,49 @@ export function mountPanel(
         }
     };
 
+    const hydrateCachedGenerations = (): void => {
+        if (
+            settingsStatus !== "ready"
+            || !generationEnabled
+            || !generationSettingsKey
+            || data.status !== "ready"
+            || !data.transcript?.length
+        ) {
+            return;
+        }
+
+        const cached = callbacks.getCachedGeneration?.(data.subtitleUrl ?? "", generationSettingsKey);
+        if (!cached) {
+            return;
+        }
+
+        if (cached.overview) {
+            const state = generationStates.overview;
+            if (!state.text && !state.isGenerating && !state.error && !state.isCancelled) {
+                state.text = cached.overview.text;
+                overviewFocus = cached.overview.focus;
+                overviewFocusDraft = cached.overview.focus;
+                if (shadow.activeElement?.id !== "summary-focus-input") {
+                    isSummaryFocusOpen = false;
+                }
+            }
+        }
+
+        if (cached.intensive) {
+            const state = generationStates.intensive;
+            if (!state.text && !state.isGenerating && !state.error && !state.isCancelled) {
+                state.text = cached.intensive.text;
+            }
+        }
+
+        if (cached.note) {
+            const state = generationStates.note;
+            if (!state.text && !state.isGenerating && !state.error && !state.isCancelled) {
+                state.text = cached.note.text;
+            }
+        }
+    };
+
     const maybeGenerateForMode = (): boolean => {
         if (
             settingsStatus !== "ready"
@@ -256,12 +365,34 @@ export function mountPanel(
         }
 
         const state = generationStates[mode];
-        if (!state.text && !state.isGenerating && !state.error) {
+        if (!state.text && !state.isGenerating && !state.error && !state.isCancelled) {
             generate(mode);
             return true;
         }
 
         return false;
+    };
+
+    const handleCancelGeneration = (task: GenerationTask): void => {
+        if (isDisposed || !generationStates[task].isGenerating) {
+            return;
+        }
+
+        const hadCancelFocus = Boolean(shadow.activeElement?.matches(".cancel-btn"));
+        clearGenerationState(task);
+        generationStates[task].isCancelled = true;
+        renderPanel();
+        if (hadCancelFocus && isGenerationTaskVisible(task)) {
+            const retrySelector = task === "note" ? ".note-drawer .retry-btn" : ".content .retry-btn";
+            shadow.querySelector<HTMLButtonElement>(retrySelector)?.focus({ preventScroll: true });
+        }
+    };
+
+    const handleCancelActiveGeneration = (): void => {
+        if (!isPanelGenerationMode(mode)) {
+            return;
+        }
+        handleCancelGeneration(mode);
     };
 
     const handleRetryGeneration = (): void => {
@@ -316,9 +447,10 @@ export function mountPanel(
             return;
         }
 
+        isCollapsed = false;
         isNoteOpen = true;
         const state = generationStates.note;
-        if (generationEnabled && !state.text && !state.isGenerating && !state.error) {
+        if (generationEnabled && !state.text && !state.isGenerating && !state.error && !state.isCancelled) {
             generate("note");
             return;
         }
@@ -330,9 +462,14 @@ export function mountPanel(
             return;
         }
 
+        isCollapsed = false;
         isNoteOpen = true;
         clearGenerationState("note");
         generate("note");
+    };
+
+    const handleCancelNote = (): void => {
+        handleCancelGeneration("note");
     };
 
     const handleCloseNote = (): void => {
@@ -342,27 +479,30 @@ export function mountPanel(
 
     const handleCopyNote = async (): Promise<boolean> => {
         if (settingsStatus !== "ready") return false;
-        const note = generationStates.note.text;
-        if (!note) return false;
-        await copyMarkdownNote(note);
+        const noteState = generationStates.note;
+        if (noteState.isGenerating || !noteState.text) return false;
+        await copyMarkdownNote(noteState.text);
         return true;
     };
 
     const handleDownloadNote = (): boolean => {
         if (settingsStatus !== "ready") return false;
-        const note = generationStates.note.text;
-        if (!note) return false;
-        downloadMarkdownNote(note, extractVideoTitle(document.title));
+        const noteState = generationStates.note;
+        if (noteState.isGenerating || !noteState.text) return false;
+        downloadMarkdownNote(noteState.text, extractVideoTitle(document.title));
         return true;
     };
 
     const handleCopy = async (): Promise<boolean> => {
         if (settingsStatus !== "ready") return false;
+        if (isNoteOpen) {
+            return handleCopyNote();
+        }
 
         if (isPanelGenerationMode(mode)) {
-            const text = generationStates[mode].text;
-            if (!text) return false;
-            await copyMarkdownText(text);
+            const state = generationStates[mode];
+            if (state.isGenerating || !state.text) return false;
+            await copyMarkdownText(state.text);
             return true;
         }
 
@@ -373,11 +513,14 @@ export function mountPanel(
 
     const handleDownload = (): boolean => {
         if (settingsStatus !== "ready") return false;
+        if (isNoteOpen) {
+            return handleDownloadNote();
+        }
 
         if (isPanelGenerationMode(mode)) {
-            const text = generationStates[mode].text;
-            if (!text) return false;
-            downloadMarkdownText(text, extractVideoTitle(document.title), getGenerationFileSuffix(mode));
+            const state = generationStates[mode];
+            if (state.isGenerating || !state.text) return false;
+            downloadMarkdownText(state.text, extractVideoTitle(document.title), getGenerationFileSuffix(mode));
             return true;
         }
 
@@ -417,6 +560,8 @@ export function mountPanel(
             subtitleError = null;
             clearAllGenerationStates();
             clearOverviewFocus();
+            resetOriginalSearch();
+            syncActiveLineSilently();
             isNoteOpen = false;
             callbacks.onTranscriptChange?.({
                 transcript,
@@ -427,6 +572,7 @@ export function mountPanel(
                 availableSubtitles: data.availableSubtitles,
             });
 
+            hydrateCachedGenerations();
             if (!maybeGenerateForMode()) {
                 renderPanel();
             }
@@ -443,6 +589,7 @@ export function mountPanel(
 
     const toggleLang = (): void => {
         uiLanguage = uiLanguage === "zh" ? "en" : "zh";
+        callbacks.onUiLanguageChange?.(uiLanguage);
         renderPanel();
     };
 
@@ -494,49 +641,57 @@ export function mountPanel(
             : generationStates.overview;
         const noteGenerationState = generationStates.note;
 
-        render(panelTemplate(
+        render(panelTemplate({
             mode,
             setMode,
             data,
-            openExtensionOptionsPage,
-            uiLanguage,
-            toggleLang,
-            {
+            onSettingsClick: openExtensionOptionsPage,
+            currentLang: uiLanguage,
+            onLangClick: toggleLang,
+            generationState: {
                 isGenerating: activeGenerationState.isGenerating,
+                isCancelled: activeGenerationState.isCancelled,
                 text: activeGenerationState.text,
                 error: activeGenerationState.error,
                 onRetry: handleRetryGeneration,
+                onCancel: handleCancelActiveGeneration,
             },
-            handleCopyAction,
-            handleDownloadAction,
-            handleSubtitleLanguageChange,
-            { pendingSubtitleUrl, subtitleError },
-            {
+            onCopy: handleCopyAction,
+            onDownload: handleDownloadAction,
+            onSubtitleLanguageChange: handleSubtitleLanguageChange,
+            subtitleSelectionState: { pendingSubtitleUrl, subtitleError },
+            uiOptions: {
                 generationEnabled,
                 settingsStatus,
                 settingsError,
                 actionFeedback,
                 isCollapsed,
                 onCollapsedChange: (nextIsCollapsed) => {
+                    if (isCollapsed === nextIsCollapsed) return;
                     isCollapsed = nextIsCollapsed;
+                    renderPanel();
                 },
                 isMenuOpen,
                 onMenuOpenChange: (nextIsMenuOpen) => {
+                    if (isMenuOpen === nextIsMenuOpen) return;
                     isMenuOpen = nextIsMenuOpen;
+                    renderPanel();
                 },
             },
-            {
+            noteState: {
                 isOpen: isNoteOpen,
                 isGenerating: noteGenerationState.isGenerating,
+                isCancelled: noteGenerationState.isCancelled,
                 text: noteGenerationState.text,
                 error: noteGenerationState.error,
                 onRetry: handleRetryNote,
+                onCancel: handleCancelNote,
                 onOpen: handleOpenNote,
                 onClose: handleCloseNote,
                 onCopy: handleCopyNoteAction,
                 onDownload: handleDownloadNoteAction,
             },
-            {
+            summaryFocus: {
                 draft: overviewFocusDraft,
                 submitted: overviewFocus,
                 isOpen: isSummaryFocusOpen,
@@ -544,10 +699,23 @@ export function mountPanel(
                 onSubmit: handleSubmitOverview,
                 onOpenChange: handleSummaryFocusOpenChange,
             },
-        ), shadow);
+            originalTools: {
+                searchQuery,
+                matchCount: searchMatches.length,
+                activeMatchPosition,
+                activeMatchLineIndex: searchMatches[activeMatchPosition] ?? -1,
+                activeLineIndex,
+                onSearchChange: handleSearchChange,
+                onSearchStep: handleSearchStep,
+                onSearchClear: handleSearchClear,
+                onLocateActive: () => handleLocateActiveLine(),
+            },
+        }), shadow);
     };
 
-    const generationRenderScheduler = createRenderScheduler(renderPanelNow);
+    const generationRenderScheduler = createRenderScheduler(renderPanelNow, undefined, undefined, {
+        minIntervalMs: 100,
+    });
 
     const renderPanel = (): void => {
         generationRenderScheduler.cancel();
@@ -568,6 +736,9 @@ export function mountPanel(
         }
 
         mode = nextMode;
+        if (mode === "original") {
+            syncActiveLineSilently();
+        }
         if (maybeGenerateForMode()) {
             return;
         }
@@ -601,19 +772,25 @@ export function mountPanel(
 
         if (!generationEnabled) {
             clearAllGenerationStates();
+            callbacks.onGenerationCacheClear?.();
         } else if (generationSettingsChanged) {
             clearAllGenerationStates();
+            callbacks.onGenerationCacheClear?.();
             if (!maybeGenerateForMode()) {
                 renderPanel();
             }
             return;
-        } else if (!wasEnabled) {
-            if (!maybeGenerateForMode()) {
-                renderPanel();
+        } else {
+            hydrateCachedGenerations();
+            if (!wasEnabled) {
+                if (!maybeGenerateForMode()) {
+                    renderPanel();
+                }
+                return;
             }
-            return;
-        } else if (maybeGenerateForMode()) {
-            return;
+            if (maybeGenerateForMode()) {
+                return;
+            }
         }
 
         renderPanel();
@@ -652,6 +829,33 @@ export function mountPanel(
         }
     };
 
+    const videoSync = attachVideoTimeSync((currentTime) => {
+        if (isDisposed) return;
+        const nextIndex = data.status === "ready"
+            ? findActiveTranscriptIndex(data.transcript, currentTime)
+            : -1;
+        if (nextIndex === activeLineIndex) return;
+        activeLineIndex = nextIndex;
+        if (!isSyncingSilently && mode === "original" && !isNoteOpen && !isCollapsed) {
+            renderPanel();
+        }
+    });
+
+    const syncActiveLineSilently = (): void => {
+        isSyncingSilently = true;
+        try {
+            videoSync.syncNow();
+        } finally {
+            isSyncingSilently = false;
+        }
+    };
+
+    const handleLocateActiveLine = (): void => {
+        if (isDisposed) return;
+        videoSync.syncNow();
+        scrollTranscriptLine(activeLineIndex);
+    };
+
     const dispose = (): void => {
         if (isDisposed) return;
         isDisposed = true;
@@ -660,6 +864,9 @@ export function mountPanel(
         invalidateSubtitleRequest();
         clearAllGenerationStates();
         clearOverviewFocus();
+        resetOriginalSearch();
+        activeLineIndex = -1;
+        videoSync.dispose();
         stopWatchingSettings?.();
         stopWatchingSettings = null;
         document.removeEventListener("pointerdown", handlePointerDown, true);
@@ -668,7 +875,13 @@ export function mountPanel(
     const handle: PanelHandle = {
         updateData(next) {
             if (isDisposed) return;
+            if (!next.transcript?.length) {
+                clearActionFeedback();
+            }
             data = next;
+            recomputeSearchMatches();
+            syncActiveLineSilently();
+            hydrateCachedGenerations();
             if (!maybeGenerateForMode()) renderPanel();
         },
         reset(next) {
@@ -678,7 +891,10 @@ export function mountPanel(
             invalidateSubtitleRequest();
             clearAllGenerationStates();
             clearOverviewFocus();
+            resetOriginalSearch();
+            activeLineIndex = -1;
             data = next;
+            syncActiveLineSilently();
             mode = "original";
             hasUserSelectedMode = false;
             isNoteOpen = false;
@@ -700,16 +916,17 @@ export function mountPanel(
                 if (document.visibilityState === "visible") wake();
             };
             document.addEventListener("visibilitychange", onVisible);
-            document.addEventListener("pointerdown", wake, true);
-            document.addEventListener("keydown", wake, true);
+            host.addEventListener("pointerdown", wake, true);
+            host.addEventListener("keydown", wake, true);
             return () => {
                 document.removeEventListener("visibilitychange", onVisible);
-                document.removeEventListener("pointerdown", wake, true);
-                document.removeEventListener("keydown", wake, true);
+                host.removeEventListener("pointerdown", wake, true);
+                host.removeEventListener("keydown", wake, true);
             };
         },
     );
 
+    syncActiveLineSilently();
     renderPanel();
     return handle;
 }

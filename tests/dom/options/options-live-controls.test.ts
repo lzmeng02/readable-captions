@@ -158,6 +158,23 @@ describe("Options live controls", () => {
         expect(root.querySelector(".generation-disclosure")?.textContent).toContain("仅发送给所选服务商的 API 用于认证");
     });
 
+    it("allows enabling AI directly on the AI generation tab and keeps it synced with General", async () => {
+        const app = await mountOptions();
+        const root = app.shadowRoot!;
+        clickByText(root, "AI 生成");
+        await settle(app);
+
+        const aiToggle = root.querySelector<HTMLInputElement>('input[name="generationEnabled"]')!;
+        expect(aiToggle).toBeInstanceOf(HTMLInputElement);
+        expect(aiToggle.checked).toBe(false);
+        change(aiToggle, true);
+        await settle(app);
+
+        clickByText(root, "通用设置");
+        await settle(app);
+        expect(root.querySelector<HTMLInputElement>('input[name="generationEnabled"]')?.checked).toBe(true);
+    });
+
     it("masks the selected API key after reset", async () => {
         storageMocks.getSettings.mockResolvedValueOnce({
             ...DEFAULT_SETTINGS,
@@ -322,5 +339,46 @@ describe("Options live controls", () => {
             copyFormat: "readable_text",
             downloadFormat: "txt",
         }), "live-controls-write-revision-001");
+    });
+
+    it("shows unsaved-changes state, discards edits back to baseline, and marks configured providers", async () => {
+        storageMocks.getSettings.mockResolvedValueOnce({
+            ...DEFAULT_SETTINGS,
+            defaultTab: "intensive",
+            generationProvider: "deepseek",
+            generationProviderSettings: {
+                ...DEFAULT_SETTINGS.generationProviderSettings,
+                deepseek: {
+                    apiKey: "ds-saved-key",
+                    models: { overview: "", intensive: "" },
+                    reasoningEfforts: { overview: "low", intensive: "high" },
+                },
+            },
+        });
+        const app = await mountOptions();
+        const root = app.shadowRoot!;
+
+        expect.soft(root.querySelector(".dirty-pill")).toBeNull();
+        clickByText(root, "AI 生成");
+        await settle(app);
+
+        expect.soft(root.querySelector('[data-provider="deepseek"] .provider-dot')).not.toBeNull();
+        expect.soft(root.querySelector('[data-provider="openai"] .provider-dot')).toBeNull();
+
+        clickByText(root, "显示");
+        await settle(app);
+        const keyInput = apiKeyInput(app);
+        keyInput.value = "ds-unsaved-edit";
+        keyInput.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        await settle(app);
+
+        expect.soft(root.querySelector(".dirty-pill")?.textContent).toContain("有未保存的更改");
+        clickByText(root, "放弃修改");
+        await settle(app);
+
+        expect.soft(root.querySelector(".dirty-pill")).toBeNull();
+        expect.soft(apiKeyInput(app).value).toBe("ds-saved-key");
+        expect.soft(apiKeyInput(app).classList).toContain("masked");
+        expect(storageMocks.saveSettings).not.toHaveBeenCalled();
     });
 });

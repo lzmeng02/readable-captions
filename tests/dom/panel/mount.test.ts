@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     }>,
     copyTranscript: vi.fn(async () => undefined),
     copyMarkdownText: vi.fn(async () => undefined),
+    copyMarkdownNote: vi.fn(async () => undefined),
     fetchSubtitleBody: vi.fn(),
 }));
 
@@ -44,6 +45,7 @@ vi.mock("../../../src/panel/export-utils", async (importOriginal) => ({
     ...await importOriginal<typeof import("../../../src/panel/export-utils")>(),
     copyTranscript: mocks.copyTranscript,
     copyMarkdownText: mocks.copyMarkdownText,
+    copyMarkdownNote: mocks.copyMarkdownNote,
 }));
 
 vi.mock("../../../src/platforms/bilibili/api", () => ({
@@ -459,8 +461,9 @@ describe("mountPanel lifecycle", () => {
         try {
             clickAction(host, "更多");
             const language = [...host.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.overflow-item")]
-                .find((button) => button.textContent?.includes("语言：中文"));
+                .find((button) => button.textContent?.includes("界面语言"));
             if (!language) throw new Error("Missing language action");
+            expect.soft(language.querySelector(".overflow-item-badge")?.textContent?.trim()).toBe("中文");
             language.click();
 
             const download = host.shadowRoot?.querySelector<HTMLButtonElement>(
@@ -688,6 +691,121 @@ describe("mountPanel lifecycle", () => {
 
         expect.soft(host.shadowRoot?.textContent).toContain("生成失败，请重试。");
         expect(host.shadowRoot?.textContent).not.toContain(leakMarker);
+    });
+
+    it("lets users stop an active generation and keeps partial text out of completion", () => {
+        const { host, handle } = mountReadyPanel();
+        try {
+            clickTab(host, "intensive");
+            const activeController = mocks.controllers.at(-1)!;
+            const generation = mocks.generationOptions.at(-1)!;
+            generation.onToken("# partial draft");
+
+            const copyButton = host.shadowRoot?.querySelector<HTMLButtonElement>('button[title="复制当前内容"]');
+            expect.soft(copyButton?.disabled).toBe(true);
+
+            const cancelButton = host.shadowRoot?.querySelector<HTMLButtonElement>(".cancel-btn");
+            expect(cancelButton).not.toBeNull();
+            cancelButton?.focus();
+            cancelButton?.click();
+
+            expect.soft(activeController.signal.aborted).toBe(true);
+            expect.soft(host.shadowRoot?.textContent).toContain("已停止生成");
+            expect.soft(host.shadowRoot?.textContent).not.toContain("partial draft");
+            expect.soft(host.shadowRoot?.activeElement).toBe(host.shadowRoot?.querySelector(".content .retry-btn"));
+
+            // Switching tabs back should not auto-restart a cancelled generation.
+            const callsBeforeSwitch = vi.mocked(streamGeneration).mock.calls.length;
+            clickTab(host, "original");
+            clickTab(host, "intensive");
+            expect.soft(vi.mocked(streamGeneration)).toHaveBeenCalledTimes(callsBeforeSwitch);
+
+            host.shadowRoot?.querySelector<HTMLButtonElement>(".content .retry-btn")?.click();
+            expect(vi.mocked(streamGeneration)).toHaveBeenCalledTimes(callsBeforeSwitch + 1);
+        } finally {
+            handle.dispose();
+        }
+    });
+
+    it("expands a collapsed panel when opening Markdown Note from More and supports stopping/regenerating", async () => {
+        const { host, handle } = mountReadyPanel();
+        try {
+            toggleCollapse(host);
+            expect(panelRoot(host).classList).toContain("collapsed");
+
+            clickAction(host, "更多");
+            const noteAction = [...host.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.overflow-item")]
+                .find((button) => button.textContent?.includes("导出 Markdown Note"));
+            noteAction?.click();
+
+            expect.soft(panelRoot(host).classList).not.toContain("collapsed");
+            expect.soft(host.shadowRoot?.querySelector(".note-drawer")).not.toBeNull();
+            expect.soft(host.shadowRoot?.querySelector<HTMLButtonElement>('button[title="复制当前内容"]')?.disabled).toBe(true);
+
+            const noteController = mocks.controllers.at(-1)!;
+            host.shadowRoot?.querySelector<HTMLButtonElement>(".note-drawer .cancel-btn")?.click();
+            expect.soft(noteController.signal.aborted).toBe(true);
+            expect.soft(host.shadowRoot?.textContent).toContain("已停止生成");
+
+            host.shadowRoot?.querySelector<HTMLButtonElement>(".note-drawer .retry-btn")?.click();
+            mocks.generationOptions.at(-1)!.onDone("# Final Note");
+
+            const regenerateButton = [...host.shadowRoot!.querySelectorAll<HTMLButtonElement>(".note-action-btn")]
+                .find((button) => button.textContent?.includes("重新生成"));
+            expect.soft(regenerateButton).toBeDefined();
+
+            clickAction(host, "复制当前内容");
+            await Promise.resolve();
+            expect.soft(mocks.copyMarkdownNote).toHaveBeenCalledWith("# Final Note");
+
+            regenerateButton?.click();
+            expect(vi.mocked(streamGeneration)).toHaveBeenCalledTimes(3);
+        } finally {
+            handle.dispose();
+        }
+    });
+
+    it("hydrates cached generations without issuing duplicate requests and persists UI language via callbacks", () => {
+        const onUiLanguageChange = vi.fn();
+        const onGenerationComplete = vi.fn();
+        const host = document.createElement("section");
+        document.body.append(host);
+        const handle = mountPanel(host, {
+            transcript: [{ from: 0, to: 1, content: "cached video" }],
+            source: "human_view",
+            subtitleUrl: "https://subtitle.example/cached.json",
+            status: "ready",
+        }, {
+            initialUiLanguage: "en",
+            onUiLanguageChange,
+            getCachedGeneration: () => ({
+                overview: { text: "# Cached Summary", focus: "pricing" },
+                intensive: { text: "# Cached Reading" },
+            }),
+            onGenerationComplete,
+        });
+
+        try {
+            expect.soft(host.shadowRoot?.querySelector("button.title-area")?.getAttribute("aria-label"))
+                .toContain("Readable Captions");
+
+            const summaryTab = [...host.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.tab")]
+                .find((button) => button.textContent?.trim() === "Summary");
+            summaryTab?.click();
+
+            expect.soft(host.shadowRoot?.textContent).toContain("Cached Summary");
+            expect.soft(host.shadowRoot?.querySelector(".summary-context")?.textContent).toContain("pricing");
+            expect.soft(vi.mocked(streamGeneration)).not.toHaveBeenCalled();
+
+            clickAction(host, "More");
+            const languageButton = [...host.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.overflow-item")]
+                .find((button) => button.textContent?.includes("Language"));
+            expect.soft(languageButton?.querySelector(".overflow-item-badge")?.textContent?.trim()).toBe("EN");
+            languageButton?.click();
+            expect(onUiLanguageChange).toHaveBeenCalledWith("zh");
+        } finally {
+            handle.dispose();
+        }
     });
 });
 

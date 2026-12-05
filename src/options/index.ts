@@ -71,13 +71,14 @@ export class ReadableCaptionsOptionsApp extends LitElement {
 
         /* ===== Header ===== */
         .header {
-            background: var(--bg-card);
-            min-height: 64px;
+            background: rgba(255, 255, 255, 0.92);
+            backdrop-filter: blur(8px);
+            min-height: 60px;
             display: flex;
             align-items: center;
             justify-content: space-between;
             padding: 12px 32px;
-            box-shadow: 0 1px 0 var(--border);
+            border-bottom: 1px solid var(--border);
             position: sticky;
             top: 0;
             z-index: 10;
@@ -121,15 +122,16 @@ export class ReadableCaptionsOptionsApp extends LitElement {
 
         /* ===== Sidebar ===== */
         .sidebar {
-            width: 180px;
+            width: 184px;
             flex-shrink: 0;
             background: var(--bg-card);
-            border-radius: 8px;
-            padding: 8px;
+            border-radius: 12px;
+            padding: 6px;
             border: 1px solid var(--border);
+            box-shadow: 0 1px 2px rgba(24, 25, 28, 0.03);
             align-self: flex-start;
             position: sticky;
-            top: 92px;
+            top: 88px;
         }
 
         .nav-item {
@@ -137,13 +139,13 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             width: 100%;
             align-items: center;
             gap: 10px;
-            padding: 12px 14px;
+            padding: 10px 12px;
             font-size: 14px;
             color: var(--text-secondary);
             cursor: pointer;
             transition: background 0.15s, color 0.15s;
             border: 0;
-            border-radius: 6px;
+            border-radius: 8px;
             background: transparent;
             text-align: left;
             user-select: none;
@@ -151,7 +153,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
 
         .nav-item:hover {
             background: var(--bg-input);
-            color: var(--primary);
+            color: var(--primary-hover);
         }
 
         .nav-item.active {
@@ -161,8 +163,8 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         }
 
         .nav-icon {
-            width: 18px;
-            height: 18px;
+            width: 17px;
+            height: 17px;
             flex-shrink: 0;
         }
 
@@ -170,24 +172,56 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .content {
             flex: 1;
             min-width: 0;
+            align-self: flex-start;
             background: var(--bg-card);
-            border-radius: 8px;
+            border-radius: 12px;
             border: 1px solid var(--border);
+            box-shadow: 0 1px 3px rgba(24, 25, 28, 0.04);
             padding: 28px;
-            min-height: 480px;
+        }
+
+        .section-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 6px;
         }
 
         .section-title {
             font-size: 18px;
             font-weight: 600;
-            margin: 0 0 8px 0;
+            margin: 0 0 6px 0;
             color: var(--text-primary);
+        }
+
+        .section-header .section-title {
+            margin: 0;
+        }
+
+        .ai-state-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 12px;
+            font-weight: 500;
+            padding: 2px 9px;
+            border-radius: 999px;
+            background: var(--bg-input);
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+        }
+
+        .ai-state-pill.enabled {
+            background: #eaf7ee;
+            color: var(--success);
+            border-color: #cdebd6;
         }
 
         .section-desc {
             font-size: 13px;
             color: var(--text-hint);
-            margin: 0 0 24px 0;
+            margin: 0 0 22px 0;
             line-height: 1.6;
         }
 
@@ -217,10 +251,18 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .form-group:last-child { margin-bottom: 0; }
 
         .settings-group {
-            margin: 24px 0 0;
+            margin: 20px 0 0;
             padding: 20px;
             border: 1px solid var(--border);
-            border-radius: var(--rc-radius);
+            border-radius: 10px;
+            transition: opacity 0.2s ease;
+        }
+        .settings-group.ai-inactive {
+            opacity: 0.78;
+        }
+        .settings-group.ai-inactive:hover,
+        .settings-group.ai-inactive:focus-within {
+            opacity: 1;
         }
         .group-title {
             margin: 0 0 16px;
@@ -236,8 +278,18 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         }
         .models-grid .form-group { margin-bottom: 0; }
         .reasoning-grid { margin-top: 20px; }
-        .credential-status { font-size: 12px; color: var(--warning); }
-        .credential-status.configured { color: var(--success); }
+        .credential-status {
+            font-size: 11.5px;
+            font-weight: 500;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: #fff6e5;
+            color: var(--warning);
+        }
+        .credential-status.configured {
+            background: #eaf7ee;
+            color: var(--success);
+        }
 
         .form-group label {
             display: block;
@@ -311,11 +363,12 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .hint a:hover { text-decoration: underline; }
 
         .generation-disclosure {
-            margin: 16px 0 0;
+            margin: 12px 0 0;
             padding: 12px 14px;
-            background: var(--bg-input);
-            border-radius: 6px;
-            font-size: 13px;
+            background: #f8f9fb;
+            border: 1px solid #eceef0;
+            border-radius: 8px;
+            font-size: 12.5px;
             line-height: 1.6;
             color: var(--text-secondary);
         }
@@ -327,6 +380,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .generation-disclosure summary {
             width: fit-content;
             color: var(--primary-hover);
+            font-weight: 500;
             cursor: pointer;
         }
         .generation-disclosure details[open] summary { margin-bottom: 8px; }
@@ -336,11 +390,17 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 4px 0;
-            border-bottom: 1px solid #f0f1f3;
+            padding: 14px 16px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--bg-card);
+            transition: border-color 0.2s ease, background-color 0.2s ease;
         }
 
-        .toggle-row:last-child { border-bottom: none; }
+        .toggle-row.enabled {
+            border-color: rgba(0, 174, 236, 0.35);
+            background: #fafdff;
+        }
 
         .toggle-info {
             flex: 1;
@@ -440,22 +500,42 @@ export class ReadableCaptionsOptionsApp extends LitElement {
 
         /* ===== Footer ===== */
         .footer-actions {
-            margin-top: 28px;
-            padding-top: 20px;
+            position: sticky;
+            bottom: 0;
+            margin: 28px -28px -28px;
+            padding: 16px 28px;
             border-top: 1px solid var(--border);
+            border-radius: 0 0 12px 12px;
+            background: rgba(255, 255, 255, 0.96);
+            backdrop-filter: blur(8px);
             display: flex;
             flex-wrap: wrap;
             align-items: center;
+            justify-content: space-between;
             gap: 12px;
+            z-index: 5;
+            transition: box-shadow 0.2s ease, border-color 0.2s ease;
+        }
+
+        .footer-actions.dirty {
+            border-top-color: rgba(0, 174, 236, 0.32);
+            box-shadow: 0 -4px 16px rgba(24, 25, 28, 0.06);
+        }
+
+        .footer-primary {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
         }
 
         .btn {
-            padding: 9px 28px;
-            font-size: 14px;
-            border-radius: 6px;
+            padding: 8px 20px;
+            font-size: 13.5px;
+            border-radius: 8px;
             cursor: pointer;
             font-weight: 500;
-            transition: all 0.2s;
+            transition: all 0.15s ease;
             border: none;
             font-family: inherit;
         }
@@ -463,16 +543,59 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         .btn-primary {
             background: var(--primary-hover);
             color: white;
+            padding: 8px 24px;
         }
-        .btn-primary:hover { background: #006589; }
+        .btn-primary:hover:not(:disabled) { background: #006589; }
         .btn-primary:disabled { background: #c9ccd0; cursor: not-allowed; }
+
+        .btn-subtle {
+            background: var(--bg-input);
+            color: var(--text-secondary);
+            border: 1px solid transparent;
+            padding: 8px 14px;
+        }
+        .btn-subtle:hover:not(:disabled) {
+            background: #eceef0;
+            color: var(--text-primary);
+        }
 
         .btn-ghost {
             background: transparent;
             color: var(--text-secondary);
             border: 1px solid var(--border);
         }
-        .btn-ghost:hover { border-color: #c9ccd0; color: var(--text-primary); }
+        .btn-ghost:hover:not(:disabled) { border-color: #c9ccd0; color: var(--text-primary); }
+
+        .btn-reset {
+            padding: 8px 14px;
+            border-color: transparent;
+            color: var(--text-hint);
+        }
+        .btn-reset:hover:not(:disabled) {
+            border-color: #f3d1d1;
+            background: #fff6f6;
+            color: var(--error);
+        }
+
+        .dirty-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--warning);
+            background: #fff6e5;
+            padding: 4px 10px;
+            border-radius: 999px;
+        }
+
+        .dirty-pill::before {
+            content: "";
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #e09100;
+        }
 
         .status-msg {
             font-size: 13px;
@@ -544,43 +667,67 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             text-align: right;
         }
 
+        .about-link-anchor {
+            color: var(--primary-hover);
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 500;
+        }
+        .about-link-anchor:hover { text-decoration: underline; }
+
         /* ===== Divider ===== */
         .section-divider {
             height: 1px;
             background: #f0f1f3;
-            margin: 28px 0;
+            margin: 24px 0;
         }
 
-        /* ===== Provider Badges ===== */
+        /* ===== Provider Badges (Segmented Control) ===== */
         .provider-badges {
-            display: flex;
+            display: inline-flex;
             flex-wrap: wrap;
-            gap: 8px;
+            gap: 4px;
+            padding: 4px;
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            border-radius: 8px;
             margin-bottom: 0;
         }
 
         .provider-badge {
-            padding: 8px 20px;
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 7px 16px;
             border-radius: 6px;
-            border: 1px solid var(--border);
-            background: var(--bg-card);
+            border: 1px solid transparent;
+            background: transparent;
             font-size: 13px;
             font-weight: 500;
             cursor: pointer;
-            transition: all 0.15s;
+            transition: all 0.15s ease;
             color: var(--text-secondary);
             font-family: inherit;
         }
 
         .provider-badge:hover {
-            border-color: var(--primary);
-            color: var(--primary);
+            color: var(--text-primary);
         }
 
         .provider-badge.active {
-            border-color: var(--primary);
-            background: var(--primary-bg);
+            border-color: rgba(24, 25, 28, 0.06);
+            background: var(--bg-card);
             color: var(--primary-hover);
+            font-weight: 600;
+            box-shadow: 0 1px 3px rgba(24, 25, 28, 0.08);
+        }
+
+        .provider-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--success);
+            flex-shrink: 0;
         }
 
         /* ===== Warning Banner ===== */
@@ -622,9 +769,10 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                 margin-bottom: 16px;
                 padding: 4px;
             }
-            .nav-item { justify-content: center; padding: 11px 4px; font-size: 13px; }
+            .nav-item { justify-content: center; padding: 10px 4px; font-size: 13px; }
             .nav-icon { display: none; }
-            .content { padding: 24px; min-height: 0; }
+            .content { padding: 24px; }
+            .footer-actions { margin: 24px -24px -24px; padding: 14px 24px; }
         }
         @media (max-width: 480px) {
             .header { padding: 12px 16px; }
@@ -632,7 +780,8 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             .content { padding: 20px 16px; }
             .settings-group { padding: 16px; }
             .models-grid { grid-template-columns: 1fr; }
-            .btn { padding: 9px 20px; }
+            .footer-actions { margin: 20px -16px -20px; padding: 14px 16px; }
+            .btn { padding: 8px 16px; }
             .status-msg { flex-basis: 100%; }
         }
         @media (prefers-reduced-motion: reduce) {
@@ -934,6 +1083,13 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         this.clearStatus();
     }
 
+    private handleDiscard(): void {
+        if (this.phase !== "ready" || !this.baseline) return;
+        this.showApiKey = false;
+        this.draft = mergeSettings(this.baseline);
+        this.clearStatus();
+    }
+
     private handleRetry(): void {
         if (this.phase !== "error") return;
         void this.loadSettings();
@@ -1068,13 +1224,13 @@ export class ReadableCaptionsOptionsApp extends LitElement {
 
             <div class="section-divider"></div>
 
-            <div class="toggle-row">
+            <div class="toggle-row ${settings.generationEnabled ? "enabled" : ""}">
                 <div class="toggle-info">
                     <p class="toggle-title" id="generation-enabled-label">启用 AI 生成</p>
                     <p class="toggle-desc">使用自己的 API Key 生成总结和阅读稿。关闭后仍可阅读、复制和下载原文。</p>
                 </div>
                 <label class="toggle-switch">
-                    <input type="checkbox" name="generationEnabled" aria-labelledby="generation-enabled-label" aria-describedby="generation-disclosure" .checked=${settings.generationEnabled} @change=${this.handleFieldChange} />
+                    <input type="checkbox" name="generationEnabled" aria-labelledby="generation-enabled-label" aria-describedby="generation-disclosure" .checked=${live(settings.generationEnabled)} @change=${this.handleFieldChange} />
                     <span class="toggle-slider"></span>
                 </label>
             </div>
@@ -1090,26 +1246,46 @@ export class ReadableCaptionsOptionsApp extends LitElement {
         const isApiKeySet = selectedProfile.apiKey.trim().length > 0;
 
         return html`
-            <h2 class="section-title">AI 生成</h2>
-            <p class="section-desc">连接你的服务商，设置模型与长期阅读偏好。AI 生成开关位于通用设置。</p>
+            <div class="section-header">
+                <h2 class="section-title">AI 生成</h2>
+                <span class="ai-state-pill ${settings.generationEnabled ? "enabled" : ""}">
+                    ${settings.generationEnabled ? "已启用" : "未启用"}
+                </span>
+            </div>
+            <p class="section-desc">开启 AI 生成并配置你的服务商、模型与长期阅读偏好。</p>
+
+            <div class="toggle-row ${settings.generationEnabled ? "enabled" : ""}">
+                <div class="toggle-info">
+                    <p class="toggle-title" id="generation-enabled-ai-label">启用 AI 生成</p>
+                    <p class="toggle-desc">使用自己的 API Key 生成总结、阅读稿和 Markdown Note。关闭后仍可阅读、复制和下载原文。</p>
+                </div>
+                <label class="toggle-switch">
+                    <input type="checkbox" name="generationEnabled" aria-labelledby="generation-enabled-ai-label" aria-describedby="generation-disclosure" .checked=${live(settings.generationEnabled)} @change=${this.handleFieldChange} />
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
 
             ${this.renderGenerationDisclosure()}
 
-            <section class="settings-group" aria-labelledby="provider-heading">
+            <section class="settings-group ${settings.generationEnabled ? "" : "ai-inactive"}" aria-labelledby="provider-heading">
                 <h3 class="group-title" id="provider-heading">服务商与凭据</h3>
                 <div class="form-group">
                     <div class="provider-badges" role="group" aria-label="模型提供商">
-                        ${GENERATION_PROVIDERS.map((provider) => html`
-                            <button
-                                type="button"
-                                class="provider-badge ${settings.generationProvider === provider.id ? 'active' : ''}"
-                                data-provider=${provider.id}
-                                aria-pressed=${settings.generationProvider === provider.id}
-                                @click=${() => this.setProvider(provider.id)}
-                            >
-                                ${provider.label}
-                            </button>
-                        `)}
+                        ${GENERATION_PROVIDERS.map((provider) => {
+                            const hasKey = settings.generationProviderSettings[provider.id].apiKey.trim().length > 0;
+                            return html`
+                                <button
+                                    type="button"
+                                    class="provider-badge ${settings.generationProvider === provider.id ? "active" : ""}"
+                                    data-provider=${provider.id}
+                                    aria-pressed=${settings.generationProvider === provider.id}
+                                    @click=${() => this.setProvider(provider.id)}
+                                >
+                                    <span>${provider.label}</span>
+                                    ${hasKey ? html`<span class="provider-dot" aria-hidden="true" title="已配置 API Key"></span>` : ""}
+                                </button>
+                            `;
+                        })}
                     </div>
                 </div>
 
@@ -1168,7 +1344,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
             `)}
             </section>
 
-            <section class="settings-group" aria-labelledby="preferences-heading">
+            <section class="settings-group ${settings.generationEnabled ? "" : "ai-inactive"}" aria-labelledby="preferences-heading">
                 <h3 class="group-title" id="preferences-heading">长期阅读偏好</h3>
                 <p class="hint group-desc">可选，保存后应用于每个视频。只针对当前视频的关键词或问题，在面板中填写即可。</p>
                 <div class="form-group">
@@ -1238,6 +1414,10 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                     <span>AI 生成</span>
                     <span class="about-link-value">总结 / 阅读稿 / Markdown Note</span>
                 </div>
+                <div class="about-link-row">
+                    <span>隐私政策</span>
+                    <a class="about-link-anchor" href="privacy.html" target="_blank" rel="noopener noreferrer">查看隐私政策</a>
+                </div>
             </div>
         `;
     }
@@ -1306,26 +1486,38 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                                 </div>
                             ` : ""}
 
-                            <div class="footer-actions">
+                            <div class="footer-actions ${this.isDirty && this.phase === "ready" && !this.conflict ? "dirty" : ""}">
+                                <div class="footer-primary">
+                                    <button
+                                        type="button"
+                                        class="btn btn-primary"
+                                        @click=${this.handleSubmit}
+                                        ?disabled=${this.phase !== "ready" || !this.draft || this.conflict !== null}
+                                    >
+                                        ${this.phase === "saving" ? "保存中..." : "保存设置"}
+                                    </button>
+                                    ${this.isDirty && this.phase === "ready" && !this.conflict ? html`
+                                        <button
+                                            type="button"
+                                            class="btn btn-subtle"
+                                            @click=${this.handleDiscard}
+                                        >
+                                            放弃修改
+                                        </button>
+                                        <span class="dirty-pill">有未保存的更改</span>
+                                    ` : ""}
+                                    <span role="status" class="status-msg ${this.statusTone} ${this.statusTone !== 'idle' ? 'visible' : ''}">
+                                        ${this.statusMessage}
+                                    </span>
+                                </div>
                                 <button
                                     type="button"
-                                    class="btn btn-primary"
-                                    @click=${this.handleSubmit}
-                                    ?disabled=${this.phase !== "ready" || !this.draft || this.conflict !== null}
-                                >
-                                    ${this.phase === "saving" ? "保存中..." : "保存设置"}
-                                </button>
-                                <button
-                                    type="button"
-                                    class="btn btn-ghost"
+                                    class="btn btn-ghost btn-reset"
                                     @click=${this.handleReset}
                                     ?disabled=${this.phase !== "ready" || !this.draft}
                                 >
                                     恢复默认
                                 </button>
-                                <span role="status" class="status-msg ${this.statusTone} ${this.statusTone !== 'idle' ? 'visible' : ''}">
-                                    ${this.statusMessage}
-                                </span>
                             </div>
                         </fieldset>
                     `}
