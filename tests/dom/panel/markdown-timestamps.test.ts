@@ -91,6 +91,15 @@ https://example.invalid/01:23
         expect([...container.querySelectorAll("button")].map((button) => button.dataset.seconds)).toEqual(["750", "945"]);
     });
 
+    it("makes adjacent bracketed timestamps without spaces seekable while keeping nested brackets plain", () => {
+        const container = renderMarkdown("基本“拉完了” [01:34][01:52][02:11]，嵌套 [[03:00]] 保持纯文本。");
+        const buttons = [...container.querySelectorAll<HTMLButtonElement>("button.timestamp-link")];
+
+        expect(buttons.map((button) => button.textContent)).toEqual(["01:34", "01:52", "02:11"]);
+        expect(buttons.map((button) => getTimestampSeconds(button, container))).toEqual([94, 112, 131]);
+        expect(container.textContent).toContain("[[03:00]]");
+    });
+
     it("unwraps an answer fenced as Markdown, including while it is still streaming", () => {
         for (const text of ["```markdown\n## TL;DR\n\n结论 [01:23]\n```", "```markdown\n## TL;DR\n\n结论 [01:23]"]) {
             const container = renderMarkdown(text);

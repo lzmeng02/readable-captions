@@ -167,6 +167,11 @@ describe("chat completion request bodies", () => {
         const shared = system.slice(system.indexOf("- 时间戳只用字幕里出现过的时间"));
 
         expect(shared.split("\n")).toHaveLength(6);
+        expect(shared).toContain("领域公认专有名词");
+        if (task === "overview") {
+            expect(system).toContain("根据视频实际体裁自动组织");
+            expect(system).toContain("明确最终评价/档位/态度");
+        }
         expect(messages[1]?.content.endsWith("请按系统要求输出。")).toBe(true);
     });
 

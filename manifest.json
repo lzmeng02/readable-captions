@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Readable Captions (可读字幕)",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read, navigate and export Bilibili subtitles. Bring your own API key for optional AI summaries, reading drafts and notes.",
   "minimum_chrome_version": "116",
   "icons": {

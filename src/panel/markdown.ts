@@ -34,11 +34,16 @@ function isStandaloneTimestamp(text: string, index: number, value: string): bool
     const before = text[index - 1] ?? "";
     const after = text[index + value.length] ?? "";
     // Do not turn a component of a URL, longer number, or hh:mm:ss into a seek action.
-    // Brackets delimit the value themselves, so a range hyphen or a trailing colon may touch them.
-    const connectedCharacter = value.startsWith("[")
-        ? /[\p{N}_/\\?=#%+@\[\]]/u
-        : /[\p{N}_:/\\?=#%+@\[\]-]/u;
-    if (connectedCharacter.test(before) || connectedCharacter.test(after)) {
+    // Brackets delimit the value themselves, so a range hyphen, trailing colon, or an adjacent
+    // bracketed timestamp like "[01:34][01:52]" may touch them, while nested "[[01:34]]" stays plain.
+    if (value.startsWith("[")) {
+        if (/[\p{N}_/\\?=#%+@]/u.test(before) || /[\p{N}_/\\?=#%+@]/u.test(after)) {
+            return false;
+        }
+        if (before === "[" || after === "]") {
+            return false;
+        }
+    } else if (/[\p{N}_:/\\?=#%+@\[\]-]/u.test(before) || /[\p{N}_:/\\?=#%+@\[\]-]/u.test(after)) {
         return false;
     }
     if (before === "." || /^\.\d/.test(text.slice(index + value.length))) {

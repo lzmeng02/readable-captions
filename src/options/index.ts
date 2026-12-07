@@ -1394,7 +1394,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                 <img class="about-logo" src="icons/icon128.png" alt="" width="64" height="64" />
                 <h2 class="about-name">可读字幕 Readable Captions</h2>
                 <p class="about-tagline">帮你判断长视频要不要看，并带走关键信息。</p>
-                <span class="about-badge">v0.1.0 · Beta</span>
+                <span class="about-badge">v0.1.1 · Beta</span>
             </div>
             
             <div class="about-links">
@@ -1438,7 +1438,7 @@ export class ReadableCaptionsOptionsApp extends LitElement {
                     <img class="header-logo" src="icons/icon48.png" alt="" width="32" height="32" />
                     <h1>可读字幕 设置</h1>
                 </div>
-                <span class="header-version">v0.1.0</span>
+                <span class="header-version">v0.1.1</span>
             </div>
 
             <div class="container">
